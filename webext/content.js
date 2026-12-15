@@ -684,12 +684,25 @@
   const playerPosition = () => clock('.playbackTimeline__timePassed');
   const playerDuration = () => clock('.playbackTimeline__duration');
   const isPlaying = () => !!document.querySelector('.playControls__play.playing');
-  const samePath = (a, b) => (a ?? '').replace(/\/+$/, '') === (b ?? '').replace(/\/+$/, '');
-  const isLoadedInPlayer = (track) =>
-    samePath(
-      document.querySelector('.playbackSoundBadge__titleLink')?.getAttribute('href'),
-      new URL(track.permalink_url || location.href).pathname
-    );
+  // "/user/track" of a link, ignoring the host, query, case, a trailing slash
+  // and the secret token private tracks carry as a third segment.
+  const trackPath = (href) => {
+    try {
+      const path = decodeURIComponent(new URL(href, location.origin).pathname);
+      return path.toLowerCase().split('/').filter(Boolean).slice(0, 2).join('/');
+    } catch {
+      return '';
+    }
+  };
+  const samePath = (a, b) => !!a && !!b && trackPath(a) === trackPath(b);
+  const isLoadedInPlayer = (track) => {
+    const href = document.querySelector('.playbackSoundBadge__titleLink')?.getAttribute('href');
+    if (samePath(href, track.permalink_url) || samePath(href, location.href)) return true;
+    // The player's link can differ from the page's (renamed or private
+    // tracks); the same length to the second is then the tell.
+    const length = playerDuration();
+    return !!href && length > 0 && Math.abs(length - track.duration / 1000) <= 1.5;
+  };
 
   // SoundCloud's progress bar starts a scrub on mousedown and seeks on the
   // next mouseup, to (clientX - bar left) / bar width of the media duration.
