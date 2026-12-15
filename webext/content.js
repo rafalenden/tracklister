@@ -809,6 +809,9 @@
   };
 
   async function seekTo(sec, track) {
+    // Whole seconds: that is what the list shows and what the player's clock
+    // can confirm. (Start times are stored with fractions.)
+    sec = Math.floor(sec);
     const trace = [];
     const finish = (ok) => {
       seekTo.lastTrace = `wanted ${Math.round(sec)}s, player length ${playerDuration()}s: ${trace.join(', ')}`;
@@ -847,13 +850,15 @@
 
     // First choice: set the audio position itself, which lands on the exact
     // second. The progress-bar gesture below is the fallback.
-    if (await pageSeek(sec, length)) {
+    let direct = false;
+    for (let attempt = 0; attempt < 3 && !onTarget(pos, sec); attempt++) {
+      if (!(await pageSeek(sec, length))) break;
+      direct = true;
       pos = await settle(sec, playerPosition());
       trace.push(`direct: →${pos}`);
-    } else {
-      trace.push('direct seek unavailable');
     }
-    for (let attempt = 0; attempt < 4 && !onTarget(pos, sec); attempt++) {
+    if (!direct) trace.push('direct seek unavailable');
+    for (let attempt = 0; !direct && attempt < 4 && !onTarget(pos, sec); attempt++) {
       const before = playerPosition();
       if (!scrubTo(timeline(), aim / length)) {
         trace.push('bar has no size');
@@ -919,21 +924,10 @@
     const onSeek = async (sec, button) => {
       if (button?.dataset.busy) return;
       if (button) button.dataset.busy = '1';
-      const ok = await seekTo(sec, track);
-      if (!button) return;
-      if (ok) {
-        delete button.dataset.busy;
-        return;
-      }
-      button.textContent = 'failed';
-      // Temporary diagnostic so a failed jump can be reported precisely.
-      ui.setStatus(`jump failed · ${seekTo.lastTrace ?? ''}`);
-      ui.expandStatus(true);
-      setTimeout(() => {
-        delete button.dataset.busy;
-        button.textContent = fmtTime(sec);
-      }, 1500);
-      setTimeout(() => ui.expandStatus(false), 20000);
+      // Nothing is shown for a jump that did not land: seekTo already retried,
+      // and the next click tries again.
+      await seekTo(sec, track);
+      if (button) delete button.dataset.busy;
     };
 
     // Results are written to the cache while the scan runs, so a reload or a
