@@ -52,4 +52,17 @@ final class TempoSearchTests: XCTestCase {
             XCTAssertEqual(Double(crossings), 440, accuracy: 5)
         }
     }
+
+    func testFilterKeepsOneSideOfTheCutoff() {
+        let sampleRate = 44_100.0
+        func level(_ frequency: Double, highPass: Bool) -> Double {
+            let tone = (0..<Int(sampleRate)).map { Float(sin(2 * .pi * frequency * Double($0) / sampleRate)) }
+            let out = TempoSearch.filter(tone, cutoff: 1000, highPass: highPass, sampleRate: sampleRate).suffix(Int(sampleRate / 2))
+            return Double(out.map(abs).max() ?? 0)
+        }
+        XCTAssertEqual(level(100, highPass: false), 1, accuracy: 0.05)
+        XCTAssertLessThan(level(8000, highPass: false), 0.05)
+        XCTAssertEqual(level(8000, highPass: true), 1, accuracy: 0.05)
+        XCTAssertLessThan(level(100, highPass: true), 0.05)
+    }
 }

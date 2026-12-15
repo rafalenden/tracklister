@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import { fixtures, loadContent, response } from './load.mjs';
 
 const api = await loadContent();
-const toSamples = (list) => list.map(({ time, weak, rate, extra, checked, ...match }) => ({ time, match, weak, rate, extra, checked }));
+const toSamples = (list) => list.map(({ time, weak, rate, extra, checked, under, ...match }) => ({ time, match, weak, rate, extra, checked, under }));
 
 // The same cases run against FileScanner in tests/swift.
 describe('rules shared with the app', () => {
@@ -103,4 +103,9 @@ describe('cover search', () => {
   test('tells a refusal from an empty answer', async () => {
     await assert.rejects(search({ artist: 'A', title: 'One' }, [], 403));
   });
+});
+
+test('punctuation inside a name does not make it another artist', () => {
+  assert.ok(api.isListedAs({ artist: 'En:vy', title: 'Damaio' }, { artist: 'Envy', title: 'Damaio' }));
+  assert.ok(api.isListedAs({ artist: 'L.F.T.', title: 'Cursed Ship' }, { artist: 'LFT', title: 'Cursed Ship' }));
 });

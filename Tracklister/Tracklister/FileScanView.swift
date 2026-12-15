@@ -102,6 +102,20 @@ final class ScanModel {
                 }
                 for index in doubtful { samples[index].checked = true }
                 tracks = FileScanner.tracklist(from: samples)
+                // Songs caught late may have been playing underneath the one before.
+                let late = FileScanner.lateSongs(in: samples)
+                for (index, song) in late.enumerated() {
+                    status = "Validating timestamps \(index + 1)/\(late.count)"
+                    for time in song.times {
+                        if let match = try await attempt({ try await FileScanner.listen(for: song, url: url, at: time) }) {
+                            samples.append(match)
+                            tracks = FileScanner.tracklist(from: samples)
+                            break
+                        }
+                    }
+                    try Task.checkCancellation()
+                }
+                tracks = FileScanner.tracklist(from: samples)
                 status = "\(tracks.count) tracks"
             } catch is CancellationError {
                 return

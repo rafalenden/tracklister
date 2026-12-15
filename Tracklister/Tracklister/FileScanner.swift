@@ -27,6 +27,8 @@ nonisolated struct SampleMatch: Sendable {
     var extra = false
     /// Doubtful, and the samples next to it have been taken.
     var checked = false
+    /// Found by listening for it underneath a louder song.
+    var under = false
 
     /// Shazam returns a different id per release of the same recording, so
     /// songs are told apart by artist and title.
@@ -61,6 +63,8 @@ nonisolated enum FileScanner {
 
     static let step = 30.0
     static let window = 12.0
+    /// A song heard within this many seconds of its beginning was played from there.
+    static let lead = 40.0
     private static let sampleRate = 44_100.0
 
     /// Length of the file's audio in seconds.
@@ -214,42 +218,103 @@ nonisolated enum FileScanner {
         return abs(b.matchOffset - a.matchOffset - passed / rate) <= passed * 0.12 + 1
     }
 
+    /// How a song moves through the file: when its very beginning played (or
+    /// would have, if it was started partway through) and its speed. Two
+    /// samples in step tell precisely; otherwise it is the tempo the first one
+    /// was recognised at.
+    private static func course(of samples: [SampleMatch]) -> (begin: Double, speed: Double) {
+        for a in samples {
+            guard let b = samples.last(where: { $0.time > a.time && inStep(a, $0) }) else { continue }
+            let speed = (b.matchOffset - a.matchOffset) / (b.time - a.time)
+            return (a.time - max(0, a.matchOffset) / speed, speed)
+        }
+        let first = samples[0]
+        return (first.time - max(0, first.matchOffset) * first.rate, 1 / first.rate)
+    }
+
+    /// A song first recognised well into it, which was either mixed in quietly
+    /// or started partway through.
+    struct LateSong: Sendable {
+        var title: String
+        /// Where to listen for it, from where its beginning would be.
+        var times: [Double]
+        fileprivate var sample: SampleMatch
+        fileprivate var begin: Double
+        fileprivate var speed: Double
+    }
+
+    static func lateSongs(in samples: [SampleMatch]) -> [LateSong] {
+        tracklist(from: samples).filter(\.sure).compactMap { track in
+            let own = samples.filter { track.id.hasPrefix($0.songKey + "#") && (track.first...track.last).contains($0.time) }
+                .sorted { $0.time < $1.time }
+            guard let first = own.first else { return nil }
+            let (begin, speed) = course(of: own)
+            guard first.time - begin > lead else { return nil }
+            return LateSong(title: track.title, times: Array(stride(from: max(0, begin), to: first.time - 5, by: 10)),
+                            sample: first, begin: begin, speed: speed)
+        }
+    }
+
+    /// Asks Shazam about the slice at `time` with the louder song held back.
+    @concurrent
+    static func listen(for song: LateSong, url: URL, at time: Double) async throws -> SampleMatch? {
+        let length = window * max(1, 1 / song.speed) + 0.5
+        let samples = try await decode(url: url, at: time, duration: length)
+        for variant in try TempoSearch.variants(samples, speed: song.speed, sampleRate: sampleRate, seconds: window) {
+            try Task.checkCancellation()
+            guard let match = try await shazam(variant, time: time), match.songKey == song.sample.songKey,
+                  abs(match.matchOffset - (time - song.begin) * song.speed) <= 3 else { continue }
+            var found = song.sample
+            found.time = time
+            found.matchOffset = match.matchOffset
+            found.rate = 1 / song.speed
+            found.weak = false
+            found.under = true
+            return found
+        }
+        return nil
+    }
+
     /// Merges per-slice matches into a tracklist (same rules as the extension).
     static func tracklist(from samples: [SampleMatch]) -> [DetectedTrack] {
         var entries: [(key: String, track: DetectedTrack, samples: [SampleMatch])] = []
         var seen: [String: Int] = [:]
-        var lastHitEnd = 0.0
         let sameSong = Dictionary(grouping: samples, by: \.songKey)
-        for sample in samples.sorted(by: { $0.time < $1.time }) {
+        // Samples from underneath another song come last and only extend the
+        // entry their song already has.
+        let sorted = samples.sorted { $0.time < $1.time }
+        for sample in sorted.filter({ !$0.under }) + sorted.filter(\.under) {
             let key = sample.songKey
             // A weak match needs support: the song is clearly heard elsewhere,
             // or another weak match is in step with it.
             if sample.weak, !sameSong[key, default: []].contains(where: { !$0.weak || inStep($0, sample) }) { continue }
-            // Tolerate a couple of foreign hits in between (transitions, misfires).
-            if let index = entries.indices.suffix(3).first(where: { entries[$0].key == key }) {
+            // Tolerate a couple of foreign hits in between (transitions, misfires),
+            // and any number while the song just plays on.
+            let recent = (sample.under ? nil : entries.indices.suffix(3).first { entries[$0].key == key })
+                ?? entries.indices.last { entries[$0].key == key && entries[$0].samples.contains { inStep($0, sample) } }
+                ?? (sample.under ? entries.indices.first { entries[$0].key == key } : nil)
+            if let index = recent {
                 entries[index].track.hits += 1
-                entries[index].track.last = sample.time
+                entries[index].track.first = min(entries[index].track.first, sample.time)
+                entries[index].track.last = max(entries[index].track.last, sample.time)
                 entries[index].samples.append(sample)
+                if sample.under { entries[index].samples.sort { $0.time < $1.time } }
                 // Samples can name different releases, not all with a cover.
                 entries[index].track.artworkURL = entries[index].track.artworkURL ?? sample.artworkURL
             } else {
-                // Shazam reports where in the song the slice sits, which lets
-                // the start be back-dated to before the first slice that caught it.
-                let start = min(sample.time, max(lastHitEnd, sample.time - max(0, sample.matchOffset)))
                 let ordinal = seen[key, default: 0]
                 seen[key] = ordinal + 1
                 entries.append((key, DetectedTrack(
-                    id: "\(key)#\(ordinal)", start: start, first: sample.time, last: sample.time, hits: 1,
+                    id: "\(key)#\(ordinal)", start: sample.time, first: sample.time, last: sample.time, hits: 1,
                     title: sample.title, artist: sample.artist,
                     appleMusicURL: sample.appleMusicURL, artworkURL: sample.artworkURL), [sample]))
             }
-            lastHitEnd = sample.time
         }
         for index in entries.indices {
             let own = entries[index].samples
             entries[index].track.sure = own.count > 2 || own.contains { a in own.contains { inStep(a, $0) } }
         }
-        return entries.filter { entry in
+        let kept = entries.filter { entry in
             if entry.track.sure { return true }
             // Doubtful, and the samples next to it did not back it up.
             if entry.samples.allSatisfy({ $0.checked || $0.extra }) { return false }
@@ -259,7 +324,23 @@ nonisolated enum FileScanner {
                 $0.track.id != entry.track.id && $0.track.hits > 1
                     && $0.track.first < entry.track.first && $0.track.last > entry.track.last
             }
-        }.map(\.track)
+        }
+        // Shazam names the louder song, so one that is mixed in is caught late
+        // and its start has to be back-dated. Only songs in the list count as
+        // the one before it, not guesses left out above, nor one that was still
+        // underneath.
+        let tracks = kept.map { entry in
+            var track = entry.track
+            let before = kept.filter { $0.track.id != track.id }.flatMap(\.samples)
+                .filter { !$0.under && $0.time < track.first }.map(\.time).max() ?? 0
+            let begin = course(of: entry.samples).begin
+            // Far into the song, it may as well have been started partway
+            // through: then it counts from where the previous one was last heard.
+            let start = track.sure && track.first - begin <= lead ? begin : max(before, begin)
+            track.start = min(track.first, max(0, start))
+            return track
+        }
+        return tracks.sorted { ($0.start, $0.first) < ($1.start, $1.first) }
     }
 
     /// Indices of the samples behind songs that are in the list but doubtful.

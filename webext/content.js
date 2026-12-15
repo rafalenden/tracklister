@@ -12,6 +12,7 @@
     window: 12, // seconds of audio per sample (Shazam's maximum query length)
     autoMinDuration: 10 * 60, // auto-scan tracks at least this long
     concurrency: 3,
+    lead: 40, // a song heard within this many seconds of its beginning was played from there
     cachePrefix: 'tl1:',
   };
 
@@ -167,7 +168,7 @@
   async function searchOriginals(listed, setId, clientId) {
     const words = wordsOf(`${listed.artist} ${listed.title}`);
     const u = new URL('https://api-v2.soundcloud.com/search/tracks');
-    u.searchParams.set('q', words.join(' '));
+    u.searchParams.set('q', `${listed.artist} ${listed.title}`.replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim());
     u.searchParams.set('client_id', clientId);
     u.searchParams.set('limit', '10');
     const res = await fetch(u);
@@ -176,7 +177,7 @@
     return found
       .filter((t) => t.id !== setId && t.duration > 45e3 && t.duration < 12 * 60e3)
       .filter((t) => isListedAs(listed, { artist: t.user?.username, title: t.title }) ||
-        words.every((w) => hasWord(wordsOf(`${t.user?.username} ${t.title}`), w)))
+        words.every((w) => hasWord(wordsOf(`${t.user?.username} ${t.title} ${t.permalink ?? ''}`), w)))
       .slice(0, 3);
   }
 
@@ -230,6 +231,24 @@
     return passed > 0 && passed <= 120 && Math.abs(moved - passed / (b.rate ?? a.rate ?? 1)) <= passed * 0.12 + 1;
   }
 
+  // How a song moves through the set: when its very beginning played (or would
+  // have, if it was started partway through) and its speed. Two samples in step
+  // tell precisely; otherwise it is the tempo the first one was recognised at.
+  function courseOf(samples) {
+    let a = samples[0];
+    let b = null;
+    for (const x of samples) {
+      b = samples.findLast((y) => y.time > x.time && inStep(x, y));
+      if (b) {
+        a = x;
+        break;
+      }
+    }
+    const offset = Number.isFinite(a.match.matchOffset) ? a.match.matchOffset : 0;
+    const speed = b ? (b.match.matchOffset - offset) / (b.time - a.time) : 1 / (a.rate ?? 1);
+    return { begin: a.time - Math.max(0, offset) / speed, speed };
+  }
+
   function buildTracklist(samples) {
     const sorted = samples.filter((s) => s.match).sort((a, b) => a.time - b.time);
     const sameSong = new Map();
@@ -239,26 +258,27 @@
       sameSong.get(key).push(s);
     }
     const entries = [];
-    let lastHitEnd = 0;
-    for (const s of sorted) {
+    // Samples from underneath another song come last and only extend the entry
+    // their song already has.
+    for (const s of [...sorted.filter((x) => !x.under), ...sorted.filter((x) => x.under)]) {
       const key = keyOf(s.match);
       // A weak match (named at one tempo only) needs support: the song is
       // clearly heard elsewhere, or another weak match is in step with it.
       if (s.weak && !sameSong.get(key).some((o) => !o.weak || inStep(o, s))) continue;
-      // Tolerate a couple of foreign hits in between (transitions, misfires).
-      const recent = entries.slice(-3).find((e) => e.key === key);
+      // Tolerate a couple of foreign hits in between (transitions, misfires),
+      // and any number while the song just plays on.
+      const recent = (!s.under && entries.slice(-3).find((e) => e.key === key)) ||
+        entries.findLast((e) => e.key === key && e.samples.some((o) => inStep(o, s))) ||
+        (s.under && entries.find((e) => e.key === key));
       if (recent) {
         recent.hits += 1;
-        recent.last = s.time;
+        recent.first = Math.min(recent.first, s.time);
+        recent.last = Math.max(recent.last, s.time);
         recent.samples.push(s);
+        if (s.under) recent.samples.sort((a, b) => a.time - b.time);
       } else {
-        // Shazam reports where in the song the slice sits, which lets us
-        // back-date the start to before the first sample that caught it.
-        const offset = Number.isFinite(s.match.matchOffset) ? s.match.matchOffset : 0;
-        const start = Math.min(s.time, Math.max(lastHitEnd, s.time - Math.max(0, offset)));
-        entries.push({ key, match: s.match, start, first: s.time, last: s.time, hits: 1, samples: [s] });
+        entries.push({ key, match: s.match, start: s.time, first: s.time, last: s.time, hits: 1, samples: [s] });
       }
-      lastHitEnd = s.time;
     }
     for (const e of entries) {
       e.sure = e.hits > 2 || e.samples.some((a, i) => e.samples.some((b, k) => k > i && inStep(a, b)));
@@ -266,7 +286,7 @@
       const artworkURL = e.match.artworkURL ?? e.samples.find((s) => s.match.artworkURL)?.match.artworkURL;
       if (artworkURL) e.match = { ...e.match, artworkURL };
     }
-    return entries.filter(
+    const kept = entries.filter(
       (e) =>
         e.sure ||
         // Doubtful, and the samples next to it did not back it up.
@@ -275,12 +295,30 @@
           // after it: almost always a wrong guess.
           !entries.some((o) => o.hits > 1 && o !== e && o.first < e.first && o.last > e.last))
     );
+    // Shazam names the louder song, so one that is mixed in is caught late and
+    // its start has to be back-dated. Only songs in the list count as the one
+    // before it, not guesses left out above, nor one that was still underneath.
+    for (const e of kept) {
+      let before = 0;
+      for (const o of kept) {
+        if (o !== e) for (const s of o.samples) if (!s.under && s.time < e.first) before = Math.max(before, s.time);
+      }
+      const { begin } = courseOf(e.samples);
+      // Far into the song, it may as well have been started partway through: then
+      // it counts from where it was heard underneath the previous one, if it was
+      // compared with its own upload, or else from where that one was last heard.
+      const compared = e.samples.some((s) => s.original && s.time <= e.first + 1);
+      const start = e.sure && e.first - begin <= CFG.lead ? begin : compared ? e.first : Math.max(before, begin);
+      e.start = Math.min(e.first, Math.max(0, start));
+    }
+    return kept.sort((a, b) => a.start - b.start || a.first - b.first);
   }
 
   // ------------------------------------------------- tracklist in the text
 
+  // Punctuation inside a word does not split it: "L.F.T." is "LFT", "En:vy" is "Envy".
   const wordsOf = (text) =>
-    (text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    (text ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/(?<=[\p{L}\p{N}])[.:'’](?=[\p{L}\p{N}])/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
   // Equal, or one typo apart ("djit" and "Dijit").
   function sameWord(a, b) {
@@ -1183,7 +1221,7 @@
       clearTimeout(saveTimer);
       saveTimer = null;
       return ext.storage.local
-        .set({ [cacheKey]: { v: 4, at: Date.now(), complete, samples } })
+        .set({ [cacheKey]: { v: 5, at: Date.now(), complete, samples } })
         .catch(() => {});
     };
     const saveSoon = () => {
@@ -1228,7 +1266,8 @@
         if (Array.isArray(cached?.samples)) {
           samples.push(...cached.samples);
           // Older scans tried fewer tempos and did not check doubtful songs,
-          // so they carry on with that instead of counting as finished.
+          // so they carry on with that instead of counting as finished. The same
+          // goes for version 4, which did not listen for where songs start.
           if (!(cached.v >= 4)) {
             for (const s of samples) {
               if (s.match && !s.weak) continue;
@@ -1236,7 +1275,7 @@
               delete s.weak;
               delete s.tempos;
             }
-          } else if (cached.complete) {
+          } else if (cached.v >= 5 && cached.complete) {
             complete = true;
             const entries = buildTracklist(samples);
             ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
@@ -1262,7 +1301,7 @@
       let pl = await resolvePlaylist(track, clientId);
       if (!alive()) return;
 
-      const sampleAt = new Map(samples.filter((s) => !s.original).map((s) => [timeKey(s.time), s]));
+      const sampleAt = new Map(samples.filter((s) => !s.original && !s.under).map((s) => [timeKey(s.time), s]));
       const sampleOf = (segIdx) => sampleAt.get(timeKey(pl.segments[segIdx].start));
       const fullPlan = planSamples(pl);
       let plan = []; // segments the current pass asks about
@@ -1378,17 +1417,24 @@
           const entries = buildTracklist(samples);
           const entryOf = (x) => entries.find((e) => isListedAs(x, e.match));
           if (entryOf(song)) continue;
-          ui.setStatus(`looking for ${song.title} · ${entries.length} tracks`, { busy: true, progress: 1 });
-          // It plays somewhere between the songs listed around it.
+          ui.setStatus(`finding missing songs ${n + 1}/${listed.length}`, { busy: true, progress: 1 });
+          // It plays somewhere between the songs listed around it, and may
+          // go on for a while underneath the next one.
           const from = listed.slice(0, n).map(entryOf).findLast(Boolean)?.start ?? 0;
-          const to = listed.slice(n + 1).map(entryOf).find(Boolean)?.first ?? pl.duration;
+          const to = (listed.slice(n + 1).map(entryOf).find(Boolean)?.first ?? pl.duration) + 60;
           const segments = allSegments.filter((i) => {
             const x = pl.segments[i];
             return x.start >= from && x.start <= to && x.start + CFG.window / 2 < pl.duration;
           });
           const candidates = await searchOriginals(song, track.id, clientId).catch(() => []);
           for (const upload of candidates) {
-            const hits = await locate(upload, song, segments).catch(() => []);
+            const match = {
+              ...namesFor(song, upload.title),
+              artworkURL: upload.artwork_url ?? upload.user?.avatar_url,
+              soundcloudURL: upload.permalink_url,
+            };
+            // About every 20 seconds is enough: a song plays for longer than that.
+            const hits = await locate(upload, match, segments, 19).catch(() => []);
             if (!going()) return;
             if (!hits.length) continue;
             samples.push(...hits);
@@ -1398,21 +1444,16 @@
         }
       };
 
-      // Where `upload` plays within `segments` of the set, as samples.
-      const locate = async (upload, song, segments) => {
+      // Where `upload` plays within `segments` of the set, as samples of `match`
+      // that are at least `apart` seconds apart.
+      const locate = async (upload, match, segments, apart) => {
         const own = await resolvePlaylist(upload, clientId);
         if (own.snipped || own.segments.length > 90) return [];
         const reference = { init: own.init, segments: own.segments.map((x) => x.url), ext: own.ext };
-        const match = {
-          ...namesFor(song, upload.title),
-          artworkURL: upload.artwork_url ?? upload.user?.avatar_url,
-          soundcloudURL: upload.permalink_url,
-        };
         const hits = [];
-        // About every 20 seconds is enough: a song plays for longer than that.
         const queue = [];
         for (const i of segments) {
-          if (!queue.length || pl.segments[i].start >= pl.segments[queue.at(-1)].start + 19) queue.push(i);
+          if (!queue.length || pl.segments[i].start >= pl.segments[queue.at(-1)].start + apart) queue.push(i);
         }
         const listen = async () => {
           while (going() && queue.length) {
@@ -1424,10 +1465,79 @@
             hits.push({ time, match: { ...match, matchOffset: res.match.matchOffset }, rate: res.rate, original: true });
           }
         };
+        const tried = new Set(queue);
+        await Promise.all(Array.from({ length: CFG.concurrency }, listen));
+        // A position on its own proves nothing yet: listen right around it.
+        const alone = hits.filter((a) => !hits.some((b) => b !== a && inStep(a, b)));
+        for (const { time } of alone) {
+          const i = pl.segments.findIndex((x) => x.start === time);
+          for (const k of [i - 1, i + 1, i + 2]) {
+            if (segments.includes(k) && !tried.has(k)) {
+              tried.add(k);
+              queue.push(k);
+            }
+          }
+        }
         await Promise.all(Array.from({ length: CFG.concurrency }, listen));
         // Only positions that move along with the set are the song itself, and
         // not just a sound it shares with another one.
         return hits.filter((a) => hits.some((b) => b !== a && inStep(a, b)));
+      };
+
+      // A song first recognised well into it was either mixed in quietly or
+      // started partway through. Which one is settled by listening for it from
+      // where its beginning would be: by comparing with an upload of the song,
+      // or, if there is none, by asking Shazam with the louder song held back.
+      // This is a bonus too.
+      const findStarts = async () => {
+        const late = buildTracklist(samples).filter((e) => e.sure && e.first - courseOf(e.samples).begin > CFG.lead);
+        for (const [n, { key }] of late.entries()) {
+          if (!going()) return;
+          const entries = buildTracklist(samples);
+          const entry = entries.find((e) => e.key === key);
+          if (!entry?.sure) continue;
+          const { begin, speed } = courseOf(entry.samples);
+          if (entry.first - begin <= CFG.lead) continue;
+          ui.setStatus(`validating timestamps ${n + 1}/${late.length}`, { busy: true, progress: 1 });
+          const onCourse = (time, match) => Math.abs(match.matchOffset - (time - begin) * speed) <= 3;
+          const within = (to) => allSegments.filter((i) => pl.segments[i].start >= begin - 10 && pl.segments[i].start <= to);
+          const add = (hits) => {
+            const known = new Set(entry.samples.filter((s) => s.original || s.under).map((s) => timeKey(s.time)));
+            samples.push(...hits.filter((h) => !known.has(timeKey(h.time))).map((h) => ({ ...h, under: true })));
+            saveSoon();
+            ui.showEntries(buildTracklist(samples), onSeek, '');
+          };
+
+          const title = (entry.match.title ?? '').replace(/\s*[([](feat|ft|with|radio edit|original|.*remaster)[^)\]]*[)\]]/gi, '');
+          const uploads = await searchOriginals({ artist: entry.match.artist ?? '', title }, track.id, clientId).catch(() => []);
+          let hits = [];
+          for (const upload of uploads) {
+            if (!going()) return;
+            // Up to a bit after the first sample: an upload that is not heard
+            // there either is another version and proves nothing.
+            hits = (await locate(upload, entry.match, within(entry.first + 25), 9).catch(() => []))
+              .filter((h) => onCourse(h.time, h.match));
+            if (hits.some((h) => h.time >= entry.first - 5)) break;
+            hits = [];
+          }
+          if (!going()) return;
+          if (hits.length) {
+            add(hits);
+            continue;
+          }
+
+          for (const i of within(entry.first - 5)) {
+            if (!going()) return;
+            const { time, segments } = sliceFor(pl, i);
+            const gen = generation;
+            const res = await nativeIdentify({ init: pl.init, segments, ext: pl.ext, window: CFG.window, under: speed });
+            if ([401, 403, 410].includes(res?.status)) await refresh(gen).catch(() => {});
+            const match = res?.matches?.find((m) => keyOf(m) === key && onCourse(time, m));
+            if (!match) continue;
+            add([{ time, match: { ...entry.match, matchOffset: match.matchOffset }, rate: 1 / speed }]);
+            break;
+          }
+        }
       };
 
       await runPasses(fullPlan, 'samples');
@@ -1445,6 +1555,7 @@
       if (going() && failed === 0) for (const x of doubtful) x.checked = true;
 
       if (going()) await findOriginals();
+      if (going()) await findStarts();
 
       complete = !fatal && !stopped && alive() && failed === 0;
       await saveNow();

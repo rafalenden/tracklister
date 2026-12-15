@@ -60,6 +60,15 @@ enum TrackIdentifier {
                     reply["match"] = ["matchOffset": found.offset]
                     reply["rate"] = found.rate
                 }
+            } else if let speed = (message["under"] as? NSNumber)?.doubleValue, speed > 0 {
+                // Listen for a song underneath a louder one.
+                let length = window * max(1, 1 / speed) + 0.5
+                let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: length)
+                var matches: [[String: Any]] = []
+                for variant in try TempoSearch.variants(samples, speed: speed, sampleRate: sampleRate, seconds: window) {
+                    if let match = try await shazam(variant) { matches.append(match) }
+                }
+                reply["matches"] = matches
             } else if message["tempos"] as? Bool == true {
                 // Second look at a slice that was not recognised as it is.
                 let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: TempoSearch.sourceLength(for: window))

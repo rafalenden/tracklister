@@ -8,10 +8,10 @@ private struct Fixtures: Decodable {
     struct Timestamp: Decodable { var seconds: Double, text: String }
     struct Sample: Decodable {
         var time: Double, artist: String, title: String, matchOffset: Double
-        var weak: Bool?, rate: Double?, extra: Bool?, checked: Bool?
+        var weak: Bool?, rate: Double?, extra: Bool?, checked: Bool?, under: Bool?
         var match: SampleMatch {
             SampleMatch(time: time, title: title, artist: artist, matchOffset: matchOffset, weak: weak ?? false,
-                        rate: rate ?? 1, extra: extra ?? false, checked: checked ?? false)
+                        rate: rate ?? 1, extra: extra ?? false, checked: checked ?? false, under: under ?? false)
         }
     }
     struct Entry: Decodable, Equatable { var artist: String, title: String, start: Double, first: Double, last: Double, hits: Int, sure: Bool }
@@ -62,6 +62,15 @@ final class FileScannerTests: XCTestCase {
             SampleMatch(time: $0.0, title: $0.1, artist: $0.1, matchOffset: $0.2)
         }
         XCTAssertEqual(FileScanner.doubtfulSamples(in: samples), [2])
+    }
+
+    func testLateSongsAreListenedForFromTheirBeginning() throws {
+        let samples = [(10.0, "A", 0.0), (40, "A", 30), (100, "A", 90), (130, "B", 100), (160, "B", 130)].map {
+            SampleMatch(time: $0.0, title: $0.1, artist: $0.1, matchOffset: $0.2)
+        }
+        let late = FileScanner.lateSongs(in: samples)
+        XCTAssertEqual(late.map(\.title), ["B"])
+        XCTAssertEqual(late.first?.times, [30, 40, 50, 60, 70, 80, 90, 100, 110, 120])
     }
 
     func testSampleTimesGoFromCoarseToFine() {

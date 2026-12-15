@@ -67,6 +67,99 @@
       ]
     },
     {
+      "name": "a dropped guess does not hold back the start of the next song",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 },
+        { "time": 70, "artist": "X", "title": "Wrong", "matchOffset": 200, "checked": true },
+        { "time": 80, "artist": "B", "title": "Two", "matchOffset": 20, "extra": true },
+        { "time": 100, "artist": "B", "title": "Two", "matchOffset": 40 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2, "sure": true },
+        { "artist": "B", "title": "Two", "start": 60, "first": 80, "last": 100, "hits": 2, "sure": true }
+      ]
+    },
+    {
+      "name": "a song heard close to its beginning starts underneath the one before it",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "B", "title": "Two", "matchOffset": 10 },
+        { "time": 100, "artist": "A", "title": "One", "matchOffset": 90 },
+        { "time": 130, "artist": "B", "title": "Two", "matchOffset": 100 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 100, "hits": 2, "sure": true },
+        { "artist": "B", "title": "Two", "start": 30, "first": 40, "last": 130, "hits": 2, "sure": true }
+      ]
+    },
+    {
+      "name": "a song first heard far into it starts after the one before it",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 100, "artist": "A", "title": "One", "matchOffset": 90 },
+        { "time": 130, "artist": "B", "title": "Two", "matchOffset": 60 },
+        { "time": 160, "artist": "B", "title": "Two", "matchOffset": 90 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 100, "hits": 2, "sure": true },
+        { "artist": "B", "title": "Two", "start": 100, "first": 130, "last": 160, "hits": 2, "sure": true }
+      ]
+    },
+    {
+      "name": "a song still underneath does not count as the one before",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 },
+        { "time": 60, "artist": "C", "title": "Three", "matchOffset": 5, "under": true },
+        { "time": 70, "artist": "B", "title": "Two", "matchOffset": 100 },
+        { "time": 100, "artist": "B", "title": "Two", "matchOffset": 130 },
+        { "time": 130, "artist": "C", "title": "Three", "matchOffset": 75 },
+        { "time": 160, "artist": "C", "title": "Three", "matchOffset": 105 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2, "sure": true },
+        { "artist": "B", "title": "Two", "start": 40, "first": 70, "last": 100, "hits": 2, "sure": true },
+        { "artist": "C", "title": "Three", "start": 55, "first": 60, "last": 160, "hits": 3, "sure": true }
+      ]
+    },
+    {
+      "name": "a song found underneath does not split the one above it",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 20, "artist": "X", "title": "X", "matchOffset": 5, "checked": true },
+        { "time": 30, "artist": "Y", "title": "Y", "matchOffset": 5, "checked": true },
+        { "time": 40, "artist": "B", "title": "Two", "matchOffset": 5, "under": true },
+        { "time": 50, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 60, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 90, "artist": "B", "title": "Two", "matchOffset": 55 },
+        { "time": 120, "artist": "B", "title": "Two", "matchOffset": 85 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 60, "hits": 3, "sure": true },
+        { "artist": "B", "title": "Two", "start": 35, "first": 40, "last": 120, "hits": 3, "sure": true }
+      ]
+    },
+    {
+      "name": "a song that plays on past several wrong guesses is listed once",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "W", "title": "W", "matchOffset": 5, "checked": true },
+        { "time": 50, "artist": "X", "title": "X", "matchOffset": 5, "checked": true },
+        { "time": 60, "artist": "Y", "title": "Y", "matchOffset": 5, "checked": true },
+        { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 2, "sure": true }]
+    },
+    {
+      "name": "the start allows for the tempo a song is played at",
+      "samples": [
+        { "time": 130, "artist": "A", "title": "One", "matchOffset": 66 },
+        { "time": 162, "artist": "A", "title": "One", "matchOffset": 99 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 66, "first": 130, "last": 162, "hits": 2, "sure": true }]
+    },
+    {
       "name": "a negative match offset does not move the start later",
       "samples": [{ "time": 40, "artist": "A", "title": "One", "matchOffset": -5 }],
       "expected": [{ "artist": "A", "title": "One", "start": 40, "first": 40, "last": 40, "hits": 1, "sure": false }]
@@ -124,9 +217,9 @@
       "name": "weak matches in step at their tempo back each other up",
       "samples": [
         { "time": 10, "artist": "A", "title": "One", "matchOffset": 5, "weak": true, "rate": 0.86 },
-        { "time": 40, "artist": "A", "title": "One", "matchOffset": 40, "weak": true, "rate": 0.86 }
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 42.5, "weak": true, "rate": 0.86 }
       ],
-      "expected": [{ "artist": "A", "title": "One", "start": 5, "first": 10, "last": 40, "hits": 2, "sure": true }]
+      "expected": [{ "artist": "A", "title": "One", "start": 6, "first": 10, "last": 40, "hits": 2, "sure": true }]
     },
     {
       "name": "a doubtful song that was checked without result is dropped",

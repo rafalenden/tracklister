@@ -71,6 +71,39 @@ nonisolated enum TempoSearch {
         return Array(result.prefix(wanted))
     }
 
+    /// Versions of a slice in which a song that plays at `speed` times its
+    /// normal speed stands out from a louder one: at its own tempo, with only
+    /// the bass left, and at its own tempo with only the treble left.
+    static func variants(_ samples: [Float], speed: Double, sampleRate: Double, seconds: Double) throws -> [[Float]] {
+        let plain = Array(samples.prefix(Int(seconds * sampleRate)))
+        let own = abs(speed - 1) < 0.005
+            ? plain : try stretch(samples, rate: min(1.2, max(0.8, 1 / speed)), sampleRate: sampleRate, seconds: seconds)
+        return [
+            own,
+            filter(plain, cutoff: 400, highPass: false, sampleRate: sampleRate),
+            filter(own, cutoff: 2000, highPass: true, sampleRate: sampleRate),
+        ]
+    }
+
+    /// Fourth-order low- or high-pass filter.
+    static func filter(_ samples: [Float], cutoff: Double, highPass: Bool, sampleRate: Double) -> [Float] {
+        let w = 2 * Double.pi * cutoff / sampleRate
+        let alpha = sin(w) / 2.0.squareRoot()
+        let a0 = 1 + alpha, a1 = -2 * cos(w) / a0, a2 = (1 - alpha) / a0
+        let b0 = (highPass ? 1 + cos(w) : 1 - cos(w)) / 2 / a0, b1 = highPass ? -2 * b0 : 2 * b0
+        var result = samples
+        for _ in 0..<2 {
+            var (x1, x2, y1, y2) = (0.0, 0.0, 0.0, 0.0)
+            for index in result.indices {
+                let x = Double(result[index])
+                let y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2
+                (x2, x1, y2, y1) = (x1, x, y1, y)
+                result[index] = Float(y)
+            }
+        }
+        return result
+    }
+
     /// Wraps mono samples in the buffer type ShazamKit takes.
     static func buffer(_ samples: [Float], sampleRate: Double) -> AVAudioPCMBuffer? {
         guard !samples.isEmpty,
