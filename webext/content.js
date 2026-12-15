@@ -432,6 +432,11 @@
       root.append(panel);
       header.addEventListener('click', () => {
         const collapsed = panel.classList.toggle('collapsed');
+        if (collapsed) {
+          // Settings do not stay open behind a collapsed panel.
+          panel.classList.remove('configuring');
+          gear.classList.remove('on');
+        }
         if (rememberCollapse) {
           prefs.collapsed = collapsed;
           savePrefs();
