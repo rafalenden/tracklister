@@ -37,25 +37,47 @@ final class ScanModel {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
             var samples: [SampleMatch] = []
+            var gaps: [Double] = []
             var failures = 0
+
+            // Runs one request; only a fatal or a repeated error ends the scan.
+            func attempt(_ request: () async throws -> SampleMatch?) async throws -> SampleMatch? {
+                try Task.checkCancellation()
+                do {
+                    let match = try await request()
+                    failures = 0
+                    return match
+                } catch let error as ScanError where !error.fatal {
+                    failures += 1
+                    if failures >= 8 { throw error }
+                    return nil
+                }
+            }
+
             do {
                 let duration = try await FileScanner.duration(of: url)
                 let times = FileScanner.sampleTimes(duration: duration)
                 for (index, time) in times.enumerated() {
-                    try Task.checkCancellation()
-                    do {
-                        if let match = try await FileScanner.identify(url: url, at: time) {
-                            samples.append(match)
-                        }
-                        failures = 0
-                    } catch let error as ScanError where !error.fatal {
-                        failures += 1
-                        if failures >= 8 { throw error }
+                    if let match = try await attempt({ try await FileScanner.identify(url: url, at: time) }) {
+                        samples.append(match)
+                    } else {
+                        gaps.append(time)
                     }
                     try Task.checkCancellation()
-                    progress = Double(index + 1) / Double(times.count)
+                    // Each gap gets a second look below, so it is only half done.
+                    progress = (Double(index + 1) - Double(gaps.count) / 2) / Double(times.count)
                     tracks = FileScanner.tracklist(from: samples)
                     status = "\(index + 1)/\(times.count) samples · \(tracks.count) tracks"
+                }
+                let found = progress
+                for (index, time) in gaps.enumerated() {
+                    if let match = try await attempt({ try await FileScanner.identifyAtOtherTempos(url: url, at: time) }) {
+                        samples.append(match)
+                    }
+                    try Task.checkCancellation()
+                    progress = found + (1 - found) * Double(index + 1) / Double(gaps.count)
+                    tracks = FileScanner.tracklist(from: samples)
+                    status = "\(index + 1)/\(gaps.count) gaps · \(tracks.count) tracks"
                 }
                 status = "\(tracks.count) tracks"
             } catch is CancellationError {

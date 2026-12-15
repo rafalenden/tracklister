@@ -19,6 +19,14 @@ nonisolated struct SampleMatch: Sendable {
     var matchOffset: Double
     var appleMusicURL: URL?
     var artworkURL: URL?
+    /// Named at a single corrected tempo only, so possibly a wrong guess.
+    var weak = false
+
+    /// Shazam returns a different id per release of the same recording, so
+    /// songs are told apart by artist and title.
+    var songKey: String {
+        "\(artist)|\(title)".lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 }
 
 /// One song in the finished tracklist.
@@ -75,7 +83,28 @@ nonisolated enum FileScanner {
     /// Decodes the slice starting at `time` and asks Shazam what it is.
     @concurrent
     static func identify(url: URL, at time: Double) async throws -> SampleMatch? {
-        let buffer = try await decode(url: url, at: time)
+        try await shazam(decode(url: url, at: time, duration: window), time: time)
+    }
+
+    /// Second look at a slice that was not recognised as it is: asks again
+    /// with the tempo corrected.
+    @concurrent
+    static func identifyAtOtherTempos(url: URL, at time: Double) async throws -> SampleMatch? {
+        let samples = try await decode(url: url, at: time, duration: TempoSearch.sourceLength(for: window))
+        let found = try await TempoSearch.search(key: \.songKey) { rate in
+            try Task.checkCancellation()
+            return try await shazam(
+                TempoSearch.stretch(samples, rate: rate, sampleRate: sampleRate, seconds: window), time: time)
+        }
+        guard var match = found?.match else { return nil }
+        match.weak = found?.confirmed == false
+        return match
+    }
+
+    private static func shazam(_ samples: [Float], time: Double) async throws -> SampleMatch? {
+        guard let buffer = TempoSearch.buffer(samples, sampleRate: sampleRate) else {
+            throw ScanError(message: "Not enough audio could be decoded at \(Int(time))s.")
+        }
         let generator = SHSignatureGenerator()
         try generator.append(buffer, at: nil)
         let signature = generator.signature()
@@ -116,7 +145,7 @@ nonisolated enum FileScanner {
         }
     }
 
-    private static func decode(url: URL, at time: Double) async throws -> AVAudioPCMBuffer {
+    private static func decode(url: URL, at time: Double, duration: Double) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw ScanError(message: "This file has no audio that can be read.", fatal: true)
@@ -124,7 +153,7 @@ nonisolated enum FileScanner {
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = CMTimeRange(
             start: CMTime(seconds: time, preferredTimescale: 44_100),
-            duration: CMTime(seconds: window, preferredTimescale: 44_100))
+            duration: CMTime(seconds: duration, preferredTimescale: 44_100))
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: sampleRate,
@@ -140,7 +169,7 @@ nonisolated enum FileScanner {
             throw ScanError(message: "Decoding failed: \(reader.error?.localizedDescription ?? "unknown error")")
         }
 
-        let wanted = Int(window * sampleRate)
+        let wanted = Int(duration * sampleRate)
         var samples = [Float]()
         samples.reserveCapacity(wanted)
         while samples.count < wanted, let sampleBuffer = output.copyNextSampleBuffer() {
@@ -158,16 +187,10 @@ nonisolated enum FileScanner {
         reader.cancelReading()
 
         let frames = min(samples.count, wanted)
-        guard frames >= Int(3 * sampleRate),
-              let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let channel = buffer.floatChannelData?[0]
-        else {
+        guard frames >= Int(3 * sampleRate) else {
             throw ScanError(message: "Not enough audio could be decoded at \(Int(time))s.")
         }
-        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: frames) }
-        buffer.frameLength = AVAudioFrameCount(frames)
-        return buffer
+        return Array(samples.prefix(frames))
     }
 
     /// Merges per-slice matches into a tracklist (same rules as the extension).
@@ -175,11 +198,11 @@ nonisolated enum FileScanner {
         var entries: [(key: String, track: DetectedTrack)] = []
         var seen: [String: Int] = [:]
         var lastHitEnd = 0.0
+        // A weak match only counts for a song that is also clearly heard.
+        let sure = Set(samples.filter { !$0.weak }.map(\.songKey))
         for sample in samples.sorted(by: { $0.time < $1.time }) {
-            // Shazam returns a different id per release of the same recording,
-            // so songs are told apart by artist and title.
-            let key = "\(sample.artist)|\(sample.title)".lowercased()
-                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let key = sample.songKey
+            if sample.weak && !sure.contains(key) { continue }
             // Tolerate a couple of foreign hits in between (transitions, misfires).
             if let index = entries.indices.suffix(3).first(where: { entries[$0].key == key }) {
                 entries[index].track.hits += 1

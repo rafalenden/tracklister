@@ -52,11 +52,20 @@ enum TrackIdentifier {
             let skip = max(0, (message["skip"] as? NSNumber)?.doubleValue ?? 0)
 
             let audio = try await download(initURL: initURL, segments: segments)
-            let buffer = try await decode(audio, fileExtension: ext, skip: skip, duration: window)
-            let match = try await shazam(buffer)
-
             var reply: [String: Any] = ["ok": true]
-            if let match { reply["match"] = match }
+            if message["tempos"] as? Bool == true {
+                // Second look at a slice that was not recognised as it is.
+                let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: TempoSearch.sourceLength(for: window))
+                let found = try await TempoSearch.search(key: songKey) { rate in
+                    try await shazam(TempoSearch.stretch(samples, rate: rate, sampleRate: sampleRate, seconds: window))
+                }
+                if let found {
+                    reply["match"] = found.match
+                    if !found.confirmed { reply["weak"] = true }
+                }
+            } else if let match = try await shazam(decode(audio, fileExtension: ext, skip: skip, duration: window)) {
+                reply["match"] = match
+            }
             return reply
         } catch let error as IdentifyError {
             var reply: [String: Any] = ["ok": false, "error": error.message]
@@ -113,7 +122,7 @@ enum TrackIdentifier {
     // MARK: - Decode
 
     /// Decodes `duration` seconds of mono PCM starting `skip` seconds into the data.
-    private static func decode(_ data: Data, fileExtension: String, skip: Double, duration: Double) async throws -> AVAudioPCMBuffer {
+    private static func decode(_ data: Data, fileExtension: String, skip: Double, duration: Double) async throws -> [Float] {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("tracklister-\(UUID().uuidString)")
             .appendingPathExtension(fileExtension)
@@ -167,18 +176,7 @@ enum TrackIdentifier {
         guard available >= Int(3 * sampleRate) else {
             throw IdentifyError(message: "Not enough audio decoded (\(max(0, available)) frames). \(describe(reader.error))")
         }
-        let frames = min(available, wantFrames)
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-              let channel = buffer.floatChannelData?[0]
-        else {
-            throw IdentifyError(message: "Could not allocate an audio buffer.")
-        }
-        samples.withUnsafeBufferPointer { source in
-            channel.update(from: source.baseAddress! + skipFrames, count: frames)
-        }
-        buffer.frameLength = AVAudioFrameCount(frames)
-        return buffer
+        return Array(samples[skipFrames..<skipFrames + min(available, wantFrames)])
     }
 
     // MARK: - Shazam
@@ -188,7 +186,10 @@ enum TrackIdentifier {
     /// one at a time, and a 401 is retried before it is believed.
     private static let gate = SerialGate()
 
-    private static func shazam(_ buffer: AVAudioPCMBuffer) async throws -> [String: Any]? {
+    private static func shazam(_ samples: [Float]) async throws -> [String: Any]? {
+        guard let buffer = TempoSearch.buffer(samples, sampleRate: sampleRate) else {
+            throw IdentifyError(message: "Could not allocate an audio buffer.")
+        }
         let generator = SHSignatureGenerator()
         try generator.append(buffer, at: nil)
         let signature = generator.signature()
@@ -226,6 +227,10 @@ enum TrackIdentifier {
                 }
             }
         }
+    }
+
+    private static func songKey(_ match: [String: Any]) -> String {
+        "\(match["artist"] ?? "")|\(match["title"] ?? "")".lowercased()
     }
 
     private static func describe(_ item: SHMatchedMediaItem) -> [String: Any] {

@@ -53,7 +53,7 @@ describe('scanning', () => {
 
   test('a saved scan is shown without identifying anything', async () => {
     const samples = [{ time: 10, match: song().match }];
-    const s = await setup({ stored: { [KEY]: { v: 2, complete: true, samples } } });
+    const s = await setup({ stored: { [KEY]: { v: 3, complete: true, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 0);
     assert.equal(s.panel.entries.length, 1);
@@ -61,16 +61,55 @@ describe('scanning', () => {
   });
 
   test('an unfinished scan only identifies what is missing', async () => {
-    const samples = [10, 40, 70].map((time) => ({ time, match: null }));
-    const s = await setup({ stored: { [KEY]: { v: 2, complete: false, samples } } });
+    const samples = [10, 40, 70].map((time) => ({ time, match: song().match }));
+    const s = await setup({ stored: { [KEY]: { v: 3, complete: false, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 37);
     assert.equal(s.storage.data[KEY].samples.length, 40);
     assert.equal(s.storage.data[KEY].complete, true);
   });
 
+  test('samples without a match are tried again at other tempos', async () => {
+    const s = await setup({
+      identify: async (msg) => (msg.tempos ? song('B', 'Two') : msg.segments[0].endsWith('/0.mp3') ? song() : { ok: true }),
+    });
+    await s.api.scan(track);
+    assert.equal(s.sent.filter((m) => !m.tempos).length, 40);
+    const unmatched = s.sent.filter((m) => !m.tempos && !m.segments[0].endsWith('/0.mp3')).map((m) => m.segments[0]);
+    assert.deepEqual(s.sent.filter((m) => m.tempos).map((m) => m.segments[0]).sort(), unmatched.sort());
+    assert.ok(s.sent.slice(0, 40).every((m) => !m.tempos), 'the first pass goes first');
+    assert.ok(s.panel.entries.some((e) => e.match.artist === 'B'));
+    assert.equal(s.storage.data[KEY].complete, true);
+    assert.equal(s.storage.data[KEY].samples.length, 40);
+  });
+
+  test('a song only ever named at one tempo is left out', async () => {
+    const s = await setup({
+      identify: async (msg, n) => (msg.tempos ? { ...song('B', 'Two'), weak: true } : n <= 2 ? song() : { ok: true }),
+    });
+    await s.api.scan(track);
+    assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A']);
+  });
+
+  test('a scan saved before the tempo pass only has its gaps checked', async () => {
+    const samples = Array.from({ length: 40 }, (_, i) => ({ time: 10 + 30 * i, match: i < 35 ? song().match : null }));
+    const s = await setup({ stored: { [KEY]: { v: 2, complete: true, samples } } });
+    await s.api.scan(track);
+    assert.equal(s.sent.length, 5);
+    assert.ok(s.sent.every((m) => m.tempos));
+    assert.equal(s.storage.data[KEY].v, 3);
+    assert.equal(s.storage.data[KEY].complete, true);
+  });
+
+  test('gaps already checked are not checked again', async () => {
+    const samples = Array.from({ length: 40 }, (_, i) => ({ time: 10 + 30 * i, match: null, tempos: i < 35 }));
+    const s = await setup({ stored: { [KEY]: { v: 3, complete: false, samples } } });
+    await s.api.scan(track);
+    assert.equal(s.sent.length, 5);
+  });
+
   test('a rescan ignores what was saved', async () => {
-    const s = await setup({ stored: { [KEY]: { v: 2, complete: true, samples: [{ time: 10, match: song('Old').match }] } } });
+    const s = await setup({ stored: { [KEY]: { v: 3, complete: true, samples: [{ time: 10, match: song('Old').match }] } } });
     await s.api.scan(track, { force: true });
     assert.equal(s.sent.length, 40);
     assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A']);

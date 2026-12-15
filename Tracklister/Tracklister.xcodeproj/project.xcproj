@@ -77,6 +77,12 @@
       ],
     }, {
       "kind": "group",
+      "path": "Shared",
+      "children": [
+        { "path": "TempoSearch.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
+      ],
+    }, {
+      "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Tracklister.app", "id": "B87620DC30D0ECB8002063F0", "type": "wrapper.application", "index": false },

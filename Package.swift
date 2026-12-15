@@ -9,18 +9,24 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(
-            name: "FileScanning",
-            path: "Tracklister/Tracklister",
-            exclude: ["Assets.xcassets", "Base.lproj", "Info.plist", "Resources", "Tracklister.entitlements"],
-            sources: ["FileScanner.swift"]),
-        .target(
-            name: "TrackIdentifying",
-            path: "Tracklister/Tracklister Extension",
-            exclude: ["Info.plist", "Tracklister Extension.entitlements"],
-            sources: ["TrackIdentifier.swift"]),
+            name: "Scanning",
+            path: "Tracklister",
+            exclude: [
+                "Tracklister.xcodeproj",
+                "Tracklister/AppDelegate.swift", "Tracklister/FileScanView.swift", "Tracklister/ViewController.swift",
+                "Tracklister/Assets.xcassets", "Tracklister/Base.lproj", "Tracklister/Info.plist",
+                "Tracklister/Resources", "Tracklister/Tracklister.entitlements",
+                "Tracklister Extension/SafariWebExtensionHandler.swift",
+                "Tracklister Extension/Info.plist", "Tracklister Extension/Tracklister Extension.entitlements",
+            ],
+            sources: [
+                "Shared/TempoSearch.swift",
+                "Tracklister/FileScanner.swift",
+                "Tracklister Extension/TrackIdentifier.swift",
+            ]),
         .testTarget(
             name: "TracklisterTests",
-            dependencies: ["FileScanning", "TrackIdentifying"],
+            dependencies: ["Scanning"],
             path: "tests/swift"),
     ],
     swiftLanguageModes: [.v5]

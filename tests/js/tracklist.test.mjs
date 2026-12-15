@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import { fixtures, loadContent } from './load.mjs';
 
 const api = await loadContent();
-const toSamples = (list) => list.map(({ time, ...match }) => ({ time, match }));
+const toSamples = (list) => list.map(({ time, weak, ...match }) => ({ time, match, weak }));
 
 // The same cases run against FileScanner in tests/swift.
 describe('rules shared with the app', () => {

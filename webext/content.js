@@ -195,11 +195,14 @@
 
   function buildTracklist(samples) {
     const sorted = [...samples].sort((a, b) => a.time - b.time);
+    // A weak match only counts for a song that is also clearly heard.
+    const sure = new Set(samples.filter((s) => s.match && !s.weak).map((s) => keyOf(s.match)));
     const entries = [];
     let lastHitEnd = 0;
     for (const s of sorted) {
       if (!s.match) continue;
       const key = keyOf(s.match);
+      if (s.weak && !sure.has(key)) continue;
       // Tolerate a couple of foreign hits in between (transitions, misfires).
       const recent = entries.slice(-3).find((e) => e.key === key);
       if (recent) {
@@ -1036,7 +1039,7 @@
       clearTimeout(saveTimer);
       saveTimer = null;
       return ext.storage.local
-        .set({ [cacheKey]: { v: 2, at: Date.now(), complete, samples } })
+        .set({ [cacheKey]: { v: 3, at: Date.now(), complete, samples } })
         .catch(() => {});
     };
     const saveSoon = () => {
@@ -1052,8 +1055,9 @@
         if (!alive()) return;
         if (Array.isArray(cached?.samples)) {
           samples.push(...cached.samples);
-          // Caches from before partial saving existed were only written when complete.
-          if (cached.complete ?? true) {
+          // Before version 3 the gaps were not checked at other tempos, so
+          // those scans carry on with that instead of counting as finished.
+          if (cached.complete && cached.v >= 3) {
             const entries = buildTracklist(samples);
             ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
             ui.setStatus(`${entries.length} tracks (saved)`);
@@ -1077,10 +1081,14 @@
       let pl = await resolvePlaylist(track, clientId);
       if (!alive()) return;
 
-      const have = new Set(samples.map((s) => timeKey(s.time)));
+      const sampleAt = new Map(samples.map((s) => [timeKey(s.time), s]));
       const fullPlan = planSamples(pl);
-      const plan = fullPlan.filter((segIdx) => !have.has(timeKey(pl.segments[segIdx].start)));
+      const sampleOf = (segIdx) => sampleAt.get(timeKey(pl.segments[segIdx].start));
+      let plan = fullPlan.filter((segIdx) => !sampleOf(segIdx));
       const already = fullPlan.length - plan.length;
+      // Second pass: samples without a match are tried again at other tempos,
+      // because DJs speed songs up or slow them down further than Shazam allows.
+      let tempos = false;
       let done = 0;
       let failures = 0;
       let failed = 0;
@@ -1103,9 +1111,12 @@
       const render = () => {
         const entries = buildTracklist(samples);
         ui.showEntries(entries, onSeek, 'Listening… nothing recognised yet.');
-        ui.setStatus(`${already + done}/${fullPlan.length} samples · ${entries.length} tracks`, {
+        const step = tempos ? `${done}/${plan.length} gaps` : `${already + done}/${fullPlan.length} samples`;
+        // A sample without a match is only half done until its second pass.
+        const settled = samples.reduce((sum, s) => sum + (s.match || s.tempos ? 1 : 0.5), 0);
+        ui.setStatus(`${step} · ${entries.length} tracks`, {
           busy: true,
-          progress: (already + done) / fullPlan.length,
+          progress: Math.min(1, settled / fullPlan.length),
         });
       };
 
@@ -1120,7 +1131,9 @@
           for (let attempt = 0; attempt < 2; attempt++) {
             const gen = generation;
             const slice = sliceFor(pl, segIdx);
-            res = await nativeIdentify({ init: pl.init, segments: slice.segments, ext: pl.ext, window: CFG.window });
+            const request = { init: pl.init, segments: slice.segments, ext: pl.ext, window: CFG.window };
+            if (tempos) request.tempos = true;
+            res = await nativeIdentify(request);
             if (res?.ok || ![401, 403, 410].includes(res?.status)) break;
             // Signed segment URLs expire; fetch a fresh playlist and retry once.
             await refresh(gen).catch(() => {});
@@ -1128,7 +1141,13 @@
           const time = pl.segments[segIdx].start;
           if (res?.ok) {
             // Keep the result even if the user has navigated away meanwhile.
-            samples.push({ time, match: res.match ?? null });
+            if (tempos) {
+              Object.assign(sampleOf(segIdx), { match: res.match ?? null, tempos: true, weak: !!res.weak });
+            } else {
+              const sample = { time, match: res.match ?? null };
+              samples.push(sample);
+              sampleAt.set(timeKey(time), sample);
+            }
             saveSoon();
           }
           if (!alive()) return;
@@ -1146,7 +1165,21 @@
           render();
         }
       };
-      await Promise.all(Array.from({ length: CFG.concurrency }, worker));
+      const runPlan = () => Promise.all(Array.from({ length: CFG.concurrency }, worker));
+      await runPlan();
+      if (alive() && !fatal && !stopped) {
+        plan = fullPlan.filter((segIdx) => {
+          const sample = sampleOf(segIdx);
+          return sample && !sample.match && !sample.tempos;
+        });
+        tempos = true;
+        cursor = 0;
+        done = 0;
+        if (plan.length) {
+          render();
+          await runPlan();
+        }
+      }
 
       complete = !fatal && !stopped && alive() && failed === 0 && cursor >= plan.length;
       await saveNow();

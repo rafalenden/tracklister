@@ -96,6 +96,23 @@
       ]
     },
     {
+      "name": "a weak match counts for a song that is also clearly heard",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0, "weak": true },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2 }]
+    },
+    {
+      "name": "a song with only weak matches is dropped",
+      "samples": [
+        { "time": 10, "artist": "X", "title": "Wrong", "matchOffset": 0, "weak": true },
+        { "time": 40, "artist": "X", "title": "Wrong", "matchOffset": 90, "weak": true },
+        { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 70, "last": 70, "hits": 1 }]
+    },
+    {
       "name": "a song played again after three others is listed twice",
       "samples": [
         { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },

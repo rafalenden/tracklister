@@ -1,14 +1,14 @@
 import AVFoundation
 import XCTest
-@testable import FileScanning
+@testable import Scanning
 
 /// The cases in tests/fixtures/tracklist.json also run against the web
 /// extension in tests/js, because both must build the same tracklist.
 private struct Fixtures: Decodable {
     struct Timestamp: Decodable { var seconds: Double, text: String }
     struct Sample: Decodable {
-        var time: Double, artist: String, title: String, matchOffset: Double
-        var match: SampleMatch { SampleMatch(time: time, title: title, artist: artist, matchOffset: matchOffset) }
+        var time: Double, artist: String, title: String, matchOffset: Double, weak: Bool?
+        var match: SampleMatch { SampleMatch(time: time, title: title, artist: artist, matchOffset: matchOffset, weak: weak ?? false) }
     }
     struct Entry: Decodable, Equatable { var artist: String, title: String, start: Double, first: Double, last: Double, hits: Int }
     struct Tracklist: Decodable { var name: String, samples: [Sample], expected: [Entry] }

@@ -1,6 +1,6 @@
 import Network
 import XCTest
-@testable import TrackIdentifying
+@testable import Scanning
 
 /// Covers everything up to the Shazam request itself, which needs the signed
 /// app and the network.
