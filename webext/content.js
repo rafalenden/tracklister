@@ -217,9 +217,11 @@
   // ------------------------------------------------------------- tracklist
 
   // Shazam returns a different id for each release of the same recording, so
-  // songs are told apart by artist and title instead.
-  const keyOf = (m) =>
-    `${m.artist ?? ''}|${m.title ?? ''}`.toLowerCase().replace(/\s+/g, ' ').trim() || String(m.shazamID ?? '');
+  // songs are told apart by artist and title instead. Only letters and digits
+  // count, because "En:vy" and "Envy" are the same artist.
+  const plain = (text) =>
+    (text ?? '').normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') || (text ?? '').trim().toLowerCase();
+  const keyOf = (m) => `${plain(m.artist)}|${plain(m.title)}`;
 
   // Shazam also says where in the song a sample sits. Two samples of a song
   // that is really playing move through it in step with the set (allowing for
@@ -282,6 +284,10 @@
     }
     for (const e of entries) {
       e.sure = e.hits > 2 || e.samples.some((a, i) => e.samples.some((b, k) => k > i && inStep(a, b)));
+      // Shazam's own match has more links than one made from an upload.
+      const named = e.samples.find((s) => !s.original)?.match;
+      const soundcloudURL = e.samples.find((s) => s.match.soundcloudURL)?.match.soundcloudURL;
+      if (named) e.match = { ...named, ...(soundcloudURL && { soundcloudURL }) };
       // Samples can name different releases of a song, not all with a cover.
       const artworkURL = e.match.artworkURL ?? e.samples.find((s) => s.match.artworkURL)?.match.artworkURL;
       if (artworkURL) e.match = { ...e.match, artworkURL };

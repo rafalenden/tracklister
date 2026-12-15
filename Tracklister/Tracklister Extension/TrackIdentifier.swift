@@ -287,7 +287,7 @@ enum TrackIdentifier {
     }
 
     private static func songKey(_ match: [String: Any]) -> String {
-        "\(match["artist"] ?? "")|\(match["title"] ?? "")".lowercased()
+        TempoSearch.songKey(artist: match["artist"] as? String ?? "", title: match["title"] as? String ?? "")
     }
 
     private static func describe(_ item: SHMatchedMediaItem) -> [String: Any] {

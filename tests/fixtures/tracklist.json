@@ -239,6 +239,30 @@
       "expected": [{ "artist": "A", "title": "One", "start": 40, "first": 40, "last": 50, "hits": 2, "sure": true }]
     },
     {
+      "name": "a song spelled with other punctuation or accents is listed once",
+      "samples": [
+        { "time": 10, "artist": "En:vy", "title": "Damaio", "matchOffset": 2 },
+        { "time": 40, "artist": "Envy", "title": "Damaio", "matchOffset": 32 },
+        { "time": 70, "artist": "ENVY", "title": "Damaïo", "matchOffset": 62 }
+      ],
+      "expected": [{ "artist": "En:vy", "title": "Damaio", "start": 8, "first": 10, "last": 70, "hits": 3, "sure": true }]
+    },
+    {
+      "name": "versions and names made of symbols are told apart",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "A", "title": "One (Dub)", "matchOffset": 0 },
+        { "time": 70, "artist": "A", "title": "???", "matchOffset": 0 },
+        { "time": 100, "artist": "A", "title": "!!!", "matchOffset": 0 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1, "sure": false },
+        { "artist": "A", "title": "One (Dub)", "start": 40, "first": 40, "last": 40, "hits": 1, "sure": false },
+        { "artist": "A", "title": "???", "start": 70, "first": 70, "last": 70, "hits": 1, "sure": false },
+        { "artist": "A", "title": "!!!", "start": 100, "first": 100, "last": 100, "hits": 1, "sure": false }
+      ]
+    },
+    {
       "name": "a song played again after three others is listed twice",
       "samples": [
         { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },

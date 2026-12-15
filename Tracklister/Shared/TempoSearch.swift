@@ -20,6 +20,27 @@ nonisolated enum TempoSearch {
     /// Seconds of audio needed to fill a window of `seconds` at every rate.
     static func sourceLength(for seconds: Double) -> Double { seconds * (rates.max() ?? 1) }
 
+    /// Shazam returns a different id per release of the same recording, so
+    /// songs are told apart by artist and title. Only letters and digits count,
+    /// because "En:vy" and "Envy" are the same artist.
+    static func songKey(artist: String, title: String) -> String {
+        "\(plain(artist))|\(plain(title))"
+    }
+
+    private static func plain(_ text: String) -> String {
+        var result = String.UnicodeScalarView()
+        for scalar in text.decomposedStringWithCanonicalMapping.lowercased().unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber:
+                result.append(scalar)
+            default:
+                break
+            }
+        }
+        return result.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() : String(result)
+    }
+
     /// Asks `query` about each rate until two of them name the same song.
     /// A song named at one rate only is returned as not confirmed: those are
     /// often wrong guesses. `rate` is the one the song was first named at.

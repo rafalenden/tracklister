@@ -30,11 +30,8 @@ nonisolated struct SampleMatch: Sendable {
     /// Found by listening for it underneath a louder song.
     var under = false
 
-    /// Shazam returns a different id per release of the same recording, so
-    /// songs are told apart by artist and title.
-    var songKey: String {
-        "\(artist)|\(title)".lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
+    /// The same for every sample of a song.
+    var songKey: String { TempoSearch.songKey(artist: artist, title: title) }
 }
 
 /// One song in the finished tracklist.

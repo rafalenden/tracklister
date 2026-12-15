@@ -64,6 +64,23 @@ describe('scanning', () => {
     assert.equal(s.panel.status, '1 tracks (saved)');
   });
 
+  test('a saved scan that has a song under two spellings lists it once, with the links of both', async () => {
+    const upload = { artist: 'En:vy', title: 'Damaio', soundcloudURL: 'https://soundcloud.com/envy/damaio' };
+    const named = { artist: 'Envy', title: 'Damaio', shazamID: '7', appleMusicURL: 'https://music.apple.com/7' };
+    const samples = [
+      { time: 10, match: { ...upload, matchOffset: 2 }, original: true },
+      { time: 30, match: { ...upload, matchOffset: 22 }, original: true },
+      { time: 40, match: { ...named, matchOffset: 32 } },
+      { time: 70, match: { ...named, matchOffset: 62 } },
+    ];
+    const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples } } });
+    await s.api.scan(track);
+    assert.equal(s.panel.entries.length, 1);
+    const { match, start } = s.panel.entries[0];
+    assert.equal(start, 8);
+    assert.deepEqual([match.artist, match.shazamID, match.appleMusicURL, match.soundcloudURL], ['Envy', '7', named.appleMusicURL, upload.soundcloudURL]);
+  });
+
   describe('covers Shazam does not have', () => {
     const found = { artistName: 'A', trackName: 'One', artworkUrl100: 'https://img/one.jpg' };
     const saved = () => ({
