@@ -747,12 +747,21 @@
       return ok;
     };
 
-    // The progress bar only controls the track that is in the player.
+    // The progress bar only controls the track that is in the player, and
+    // ignores scrubbing until that track has started playing. So playback is
+    // started first, right here in the user's click (browsers only allow
+    // audio to start from one), and the jump follows once it is running.
     if (!isLoadedInPlayer(track)) {
       document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play')?.click();
-      for (let i = 0; i < 40 && !isLoadedInPlayer(track); i++) await sleep(100);
-      await sleep(300);
+      trace.push('started from the page');
+    } else if (!isPlaying()) {
+      document.querySelector('.playControls__play')?.click();
+      trace.push('started from the player');
     }
+    for (let i = 0; i < 60 && !(isLoadedInPlayer(track) && isPlaying() && timeline()); i++) await sleep(100);
+    // Wait for the clock to tick once: only then is the audio really loaded.
+    const started = playerPosition();
+    for (let i = 0; i < 30 && isPlaying() && playerPosition() === started; i++) await sleep(100);
     if (!isLoadedInPlayer(track) || !timeline()) {
       trace.push('track is not in the player');
       return finish(false);
