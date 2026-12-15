@@ -260,6 +260,18 @@
   // they switched off. Apple Music and Shazam are exact (they come from the
   // match); the others open that service's search for the song, and "More"
   // opens song.link, which resolves the exact page on many services.
+  // song.link's page for an Apple Music link. The song id form is used when
+  // the link has one, so the address never carries a second URL inside it.
+  function songLink(apple) {
+    try {
+      const id = new URL(apple).searchParams.get('i');
+      if (/^\d+$/.test(id ?? '')) return `https://song.link/i/${id}`;
+    } catch {
+      // Fall through to the generic form.
+    }
+    return `https://song.link/${encodeURIComponent(apple)}`;
+  }
+
   function serviceLinks(match) {
     const https = (u) => (/^https:\/\//.test(u ?? '') ? u : null);
     const q = encodeURIComponent(`${match.artist ?? ''} ${match.title ?? ''}`.trim());
@@ -276,7 +288,7 @@
       Tidal: q && `https://tidal.com/search?q=${q}`,
       Deezer: q && `https://www.deezer.com/search/${q}`,
       Discogs: q && `https://www.discogs.com/search/?q=${q}&type=all`,
-      'More…': apple && `https://song.link/${apple}`,
+      'More…': apple && songLink(apple),
     };
     const exact = new Set(['Apple Music', 'Shazam']);
     return prefs.services
