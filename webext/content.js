@@ -1115,7 +1115,13 @@
   });
 
   const dialogOpen = () =>
-    [...document.querySelectorAll('.modal, [role="dialog"], dialog[open]')].some((m) => {
+    [
+      ...document.querySelectorAll(
+        // Generic dialogs, plus SoundCloud's track/playlist editor, which is
+        // an in-page form rather than a modal.
+        '.modal, [role="dialog"], dialog[open], .audibleEditForm, .soundEditTabs, .playlistEditTabs'
+      ),
+    ].some((m) => {
       if (!m.offsetWidth || !m.offsetHeight) return false;
       const cs = getComputedStyle(m);
       return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.1;
