@@ -17,6 +17,8 @@
       "children": [
         { "path": "AppDelegate.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "ViewController.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "FileScanner.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "FileScanView.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         {
           "kind": "variant-group",
           "name": "Main.storyboard",

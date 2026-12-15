@@ -1,0 +1,231 @@
+//
+//  FileScanView.swift
+//  Tracklister
+//
+//  The app window: drop or choose an audio file to detect its tracklist.
+//
+
+import AppKit
+import Observation
+import SafariServices
+import SwiftUI
+import UniformTypeIdentifiers
+
+@Observable
+final class ScanModel {
+    var fileName: String?
+    var tracks: [DetectedTrack] = []
+    var progress = 0.0
+    var status = ""
+    var isScanning = false
+    var errorMessage: String?
+
+    private var task: Task<Void, Never>?
+
+    func scan(_ url: URL) {
+        task?.cancel()
+        fileName = url.lastPathComponent
+        tracks = []
+        progress = 0
+        status = "Reading file…"
+        errorMessage = nil
+        isScanning = true
+
+        task = Task {
+            // Files from the open panel are security-scoped in the sandbox.
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+            var samples: [SampleMatch] = []
+            var failures = 0
+            do {
+                let duration = try await FileScanner.duration(of: url)
+                let times = FileScanner.sampleTimes(duration: duration)
+                for (index, time) in times.enumerated() {
+                    try Task.checkCancellation()
+                    do {
+                        if let match = try await FileScanner.identify(url: url, at: time) {
+                            samples.append(match)
+                        }
+                        failures = 0
+                    } catch let error as ScanError where !error.fatal {
+                        failures += 1
+                        if failures >= 8 { throw error }
+                    }
+                    try Task.checkCancellation()
+                    progress = Double(index + 1) / Double(times.count)
+                    tracks = FileScanner.tracklist(from: samples)
+                    status = "\(index + 1)/\(times.count) samples · \(tracks.count) tracks"
+                }
+                status = "\(tracks.count) tracks"
+            } catch is CancellationError {
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+                status = tracks.isEmpty ? "Failed" : "\(tracks.count) tracks (interrupted)"
+            }
+            isScanning = false
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        isScanning = false
+        status = "\(tracks.count) tracks (stopped early)"
+    }
+}
+
+struct FileScanView: View {
+    @State private var model = ScanModel()
+    @State private var isChoosingFile = false
+    @State private var isDropTargeted = false
+    @State private var justCopied = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            content
+            Divider()
+            footer
+        }
+        .frame(minWidth: 480, minHeight: 420)
+        .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.audio, .movie]) { result in
+            if case .success(let url) = result { model.scan(url) }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            model.scan(url)
+            return true
+        } isTargeted: { isDropTargeted = $0 }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.accentColor, lineWidth: 3)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(model.fileName ?? "Tracklister")
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Text(model.status)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            if model.isScanning {
+                ProgressView(value: model.progress)
+            }
+        }
+        .padding(12)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let message = model.errorMessage, model.tracks.isEmpty {
+            placeholder(symbol: "exclamationmark.triangle", title: "Couldn’t detect tracks", detail: message)
+        } else if model.tracks.isEmpty {
+            if model.fileName == nil {
+                placeholder(
+                    symbol: "waveform.badge.magnifyingglass",
+                    title: "Drop a DJ set here",
+                    detail: "Tracklister samples the file every 30 seconds and identifies each slice with Shazam. Nothing is played.")
+            } else {
+                placeholder(
+                    symbol: "waveform",
+                    title: model.isScanning ? "Listening…" : "Nothing recognised",
+                    detail: model.isScanning ? "Tracks appear here as they are identified." : "Shazam did not recognise anything in this file.")
+            }
+        } else {
+            List(model.tracks) { track in
+                TrackRow(track: track)
+            }
+            .listStyle(.inset)
+        }
+    }
+
+    private func placeholder(symbol: String, title: String, detail: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+            Text(title).font(.title3.weight(.semibold))
+            Text(detail)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var footer: some View {
+        HStack {
+            Button("Choose Audio File…") { isChoosingFile = true }
+            if model.isScanning {
+                Button("Stop") { model.stop() }
+            }
+            Button(justCopied ? "Copied" : "Copy Tracklist") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(FileScanner.text(for: model.tracks), forType: .string)
+                justCopied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    justCopied = false
+                }
+            }
+            .disabled(model.tracks.isEmpty)
+            Spacer()
+            Button("Safari Extension Settings…") {
+                SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { _ in }
+            }
+        }
+        .padding(12)
+    }
+}
+
+private struct TrackRow: View {
+    let track: DetectedTrack
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(FileScanner.timestamp(track.start))
+                .monospacedDigit()
+                .frame(width: 62, alignment: .trailing)
+                .foregroundStyle(.secondary)
+            AsyncImage(url: track.artworkURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Rectangle().fill(.quaternary)
+            }
+            .frame(width: 36, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title.isEmpty ? "Unknown title" : track.title)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                Text(track.artist)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let url = track.appleMusicURL {
+                Link(destination: url) {
+                    Image(systemName: "music.note")
+                }
+                .help("Open in Apple Music")
+            }
+        }
+        // Matched only once: less certain, same dimming as the extension.
+        .opacity(track.hits > 1 ? 1 : 0.6)
+        .padding(.vertical, 2)
+    }
+}
