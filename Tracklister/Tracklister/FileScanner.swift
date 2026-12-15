@@ -21,6 +21,12 @@ nonisolated struct SampleMatch: Sendable {
     var artworkURL: URL?
     /// Named at a single corrected tempo only, so possibly a wrong guess.
     var weak = false
+    /// Tempo correction it was recognised at.
+    var rate = 1.0
+    /// Taken next to a doubtful song, to settle it.
+    var extra = false
+    /// Doubtful, and the samples next to it have been taken.
+    var checked = false
 
     /// Shazam returns a different id per release of the same recording, so
     /// songs are told apart by artist and title.
@@ -36,6 +42,8 @@ nonisolated struct DetectedTrack: Identifiable, Sendable {
     var first: Double
     var last: Double
     var hits: Int
+    /// Backed up by several samples; otherwise it may be a wrong guess.
+    var sure = false
     var title: String
     var artist: String
     var appleMusicURL: URL?
@@ -96,8 +104,10 @@ nonisolated enum FileScanner {
             return try await shazam(
                 TempoSearch.stretch(samples, rate: rate, sampleRate: sampleRate, seconds: window), time: time)
         }
-        guard var match = found?.match else { return nil }
-        match.weak = found?.confirmed == false
+        guard let found else { return nil }
+        var match = found.match
+        match.weak = !found.confirmed
+        match.rate = found.rate
         return match
     }
 
@@ -193,20 +203,33 @@ nonisolated enum FileScanner {
         return Array(samples.prefix(frames))
     }
 
+    /// Two samples of a song that is really playing move through it in step
+    /// with the set (allowing for the tempo it was recognised at); wrong
+    /// guesses land on random positions.
+    private static func inStep(_ x: SampleMatch, _ y: SampleMatch) -> Bool {
+        let (a, b) = x.time <= y.time ? (x, y) : (y, x)
+        let passed = b.time - a.time
+        guard passed > 0, passed <= 120 else { return false }
+        let rate = b.rate != 1 ? b.rate : a.rate
+        return abs(b.matchOffset - a.matchOffset - passed / rate) <= passed * 0.12 + 1
+    }
+
     /// Merges per-slice matches into a tracklist (same rules as the extension).
     static func tracklist(from samples: [SampleMatch]) -> [DetectedTrack] {
-        var entries: [(key: String, track: DetectedTrack)] = []
+        var entries: [(key: String, track: DetectedTrack, samples: [SampleMatch])] = []
         var seen: [String: Int] = [:]
         var lastHitEnd = 0.0
-        // A weak match only counts for a song that is also clearly heard.
-        let sure = Set(samples.filter { !$0.weak }.map(\.songKey))
+        let sameSong = Dictionary(grouping: samples, by: \.songKey)
         for sample in samples.sorted(by: { $0.time < $1.time }) {
             let key = sample.songKey
-            if sample.weak && !sure.contains(key) { continue }
+            // A weak match needs support: the song is clearly heard elsewhere,
+            // or another weak match is in step with it.
+            if sample.weak, !sameSong[key, default: []].contains(where: { !$0.weak || inStep($0, sample) }) { continue }
             // Tolerate a couple of foreign hits in between (transitions, misfires).
             if let index = entries.indices.suffix(3).first(where: { entries[$0].key == key }) {
                 entries[index].track.hits += 1
                 entries[index].track.last = sample.time
+                entries[index].samples.append(sample)
             } else {
                 // Shazam reports where in the song the slice sits, which lets
                 // the start be back-dated to before the first slice that caught it.
@@ -216,15 +239,34 @@ nonisolated enum FileScanner {
                 entries.append((key, DetectedTrack(
                     id: "\(key)#\(ordinal)", start: start, first: sample.time, last: sample.time, hits: 1,
                     title: sample.title, artist: sample.artist,
-                    appleMusicURL: sample.appleMusicURL, artworkURL: sample.artworkURL)))
+                    appleMusicURL: sample.appleMusicURL, artworkURL: sample.artworkURL), [sample]))
             }
             lastHitEnd = sample.time
         }
-        // A one-off hit inside a song heard both before and after it is almost
-        // always a wrong guess.
-        let tracks = entries.map(\.track)
-        return tracks.filter { track in
-            track.hits > 1 || !tracks.contains { $0.hits > 1 && $0.first < track.first && $0.last > track.first }
+        for index in entries.indices {
+            let own = entries[index].samples
+            entries[index].track.sure = own.count > 2 || own.contains { a in own.contains { inStep(a, $0) } }
+        }
+        return entries.filter { entry in
+            if entry.track.sure { return true }
+            // Doubtful, and the samples next to it did not back it up.
+            if entry.samples.allSatisfy({ $0.checked || $0.extra }) { return false }
+            // Doubtful, in the middle of a song that was heard both before and
+            // after it: almost always a wrong guess.
+            return !entries.contains {
+                $0.track.id != entry.track.id && $0.track.hits > 1
+                    && $0.track.first < entry.track.first && $0.track.last > entry.track.last
+            }
+        }.map(\.track)
+    }
+
+    /// Indices of the samples behind songs that are in the list but doubtful.
+    static func doubtfulSamples(in samples: [SampleMatch]) -> [Int] {
+        let doubtful = tracklist(from: samples).filter { !$0.sure }
+        return samples.indices.filter { index in
+            doubtful.contains { track in
+                track.id.hasPrefix(samples[index].songKey + "#") && (track.first...track.last).contains(samples[index].time)
+            }
         }
     }
 

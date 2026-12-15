@@ -25,6 +25,11 @@ describe('service links', () => {
     const ids = serviceLinks({ ...match, appleMusicURL: 'javascript:alert(1)', webURL: 'http://shazam.com' }).map(([id]) => id);
     for (const id of ['Apple Music', 'Shazam', 'More…']) assert.ok(!ids.includes(id), id);
   });
+  test('a song found through its SoundCloud upload links to it', async () => {
+    const { serviceLinks } = await loadContent();
+    const link = serviceLinks({ artist: 'A', title: 'One', soundcloudURL: 'https://soundcloud.com/a/one' }).find(([id]) => id === 'SoundCloud');
+    assert.deepEqual(link, ['SoundCloud', 'https://soundcloud.com/a/one', 'SoundCloud']);
+  });
   test('a match without a name has no searches', async () => {
     const { serviceLinks } = await loadContent();
     assert.deepEqual(serviceLinks({}), []);

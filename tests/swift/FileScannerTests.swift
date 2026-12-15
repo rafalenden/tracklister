@@ -7,10 +7,14 @@ import XCTest
 private struct Fixtures: Decodable {
     struct Timestamp: Decodable { var seconds: Double, text: String }
     struct Sample: Decodable {
-        var time: Double, artist: String, title: String, matchOffset: Double, weak: Bool?
-        var match: SampleMatch { SampleMatch(time: time, title: title, artist: artist, matchOffset: matchOffset, weak: weak ?? false) }
+        var time: Double, artist: String, title: String, matchOffset: Double
+        var weak: Bool?, rate: Double?, extra: Bool?, checked: Bool?
+        var match: SampleMatch {
+            SampleMatch(time: time, title: title, artist: artist, matchOffset: matchOffset, weak: weak ?? false,
+                        rate: rate ?? 1, extra: extra ?? false, checked: checked ?? false)
+        }
     }
-    struct Entry: Decodable, Equatable { var artist: String, title: String, start: Double, first: Double, last: Double, hits: Int }
+    struct Entry: Decodable, Equatable { var artist: String, title: String, start: Double, first: Double, last: Double, hits: Int, sure: Bool }
     struct Tracklist: Decodable { var name: String, samples: [Sample], expected: [Entry] }
     struct Text: Decodable { var samples: [Sample], expected: String }
     var timestamps: [Timestamp], tracklists: [Tracklist], text: Text
@@ -33,7 +37,7 @@ final class FileScannerTests: XCTestCase {
     func testTracklists() throws {
         for item in try Fixtures.load().tracklists {
             let got = FileScanner.tracklist(from: item.samples.map(\.match)).map {
-                Fixtures.Entry(artist: $0.artist, title: $0.title, start: $0.start, first: $0.first, last: $0.last, hits: $0.hits)
+                Fixtures.Entry(artist: $0.artist, title: $0.title, start: $0.start, first: $0.first, last: $0.last, hits: $0.hits, sure: $0.sure)
             }
             XCTAssertEqual(got, item.expected, item.name)
         }
@@ -51,6 +55,13 @@ final class FileScannerTests: XCTestCase {
         let ids = FileScanner.tracklist(from: samples).map(\.id)
         XCTAssertEqual(ids.count, 5)
         XCTAssertEqual(Set(ids).count, 5)
+    }
+
+    func testDoubtfulSamples() {
+        let samples = [(10.0, "A", 0.0), (40, "A", 30), (70, "X", 5)].map {
+            SampleMatch(time: $0.0, title: $0.1, artist: $0.1, matchOffset: $0.2)
+        }
+        XCTAssertEqual(FileScanner.doubtfulSamples(in: samples), [2])
     }
 
     func testSampleTimesGoFromCoarseToFine() {

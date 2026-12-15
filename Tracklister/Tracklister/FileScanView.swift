@@ -79,6 +79,29 @@ final class ScanModel {
                     tracks = FileScanner.tracklist(from: samples)
                     status = "\(index + 1)/\(gaps.count) gaps · \(tracks.count) tracks"
                 }
+                // A doubtful song is settled by listening right before and after it.
+                let doubtful = FileScanner.doubtfulSamples(in: samples)
+                let latest = duration - FileScanner.window / 2
+                var nearby: [Double] = []
+                for index in doubtful {
+                    for time in [samples[index].time - 10, samples[index].time + 10] where time >= 0 && time < latest {
+                        nearby.append(time)
+                    }
+                }
+                for (index, time) in nearby.enumerated() {
+                    var match = try await attempt { try await FileScanner.identify(url: url, at: time) }
+                    if match == nil {
+                        match = try await attempt { try await FileScanner.identifyAtOtherTempos(url: url, at: time) }
+                    }
+                    if var match {
+                        match.extra = true
+                        samples.append(match)
+                    }
+                    try Task.checkCancellation()
+                    status = "\(index + 1)/\(nearby.count) checks · \(tracks.count) tracks"
+                }
+                for index in doubtful { samples[index].checked = true }
+                tracks = FileScanner.tracklist(from: samples)
                 status = "\(tracks.count) tracks"
             } catch is CancellationError {
                 return
@@ -246,8 +269,8 @@ private struct TrackRow: View {
                 .help("Open in Apple Music")
             }
         }
-        // Matched only once: less certain, same dimming as the extension.
-        .opacity(track.hits > 1 ? 1 : 0.6)
+        // Less certain: same dimming as the extension.
+        .opacity(track.sure ? 1 : 0.6)
         .padding(.vertical, 2)
     }
 }

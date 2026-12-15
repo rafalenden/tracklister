@@ -21,7 +21,7 @@
         { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 },
         { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
       ],
-      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 3 }]
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 3, "sure": true }]
     },
     {
       "name": "samples are sorted by time first",
@@ -32,8 +32,8 @@
         { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 }
       ],
       "expected": [
-        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2 },
-        { "artist": "B", "title": "Two", "start": 70, "first": 70, "last": 100, "hits": 2 }
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2, "sure": true },
+        { "artist": "B", "title": "Two", "start": 70, "first": 70, "last": 100, "hits": 2, "sure": true }
       ]
     },
     {
@@ -42,7 +42,7 @@
         { "time": 10, "artist": "Some Artist", "title": "Song", "matchOffset": 0 },
         { "time": 40, "artist": "some  ARTIST", "title": "SONG", "matchOffset": 30 }
       ],
-      "expected": [{ "artist": "Some Artist", "title": "Song", "start": 10, "first": 10, "last": 40, "hits": 2 }]
+      "expected": [{ "artist": "Some Artist", "title": "Song", "start": 10, "first": 10, "last": 40, "hits": 2, "sure": true }]
     },
     {
       "name": "the start is back-dated by the match offset",
@@ -51,8 +51,8 @@
         { "time": 70, "artist": "B", "title": "Two", "matchOffset": 20 }
       ],
       "expected": [
-        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1 },
-        { "artist": "B", "title": "Two", "start": 50, "first": 70, "last": 70, "hits": 1 }
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1, "sure": false },
+        { "artist": "B", "title": "Two", "start": 50, "first": 70, "last": 70, "hits": 1, "sure": false }
       ]
     },
     {
@@ -62,14 +62,14 @@
         { "time": 40, "artist": "B", "title": "Two", "matchOffset": 90 }
       ],
       "expected": [
-        { "artist": "A", "title": "One", "start": 0, "first": 10, "last": 10, "hits": 1 },
-        { "artist": "B", "title": "Two", "start": 10, "first": 40, "last": 40, "hits": 1 }
+        { "artist": "A", "title": "One", "start": 0, "first": 10, "last": 10, "hits": 1, "sure": false },
+        { "artist": "B", "title": "Two", "start": 10, "first": 40, "last": 40, "hits": 1, "sure": false }
       ]
     },
     {
       "name": "a negative match offset does not move the start later",
       "samples": [{ "time": 40, "artist": "A", "title": "One", "matchOffset": -5 }],
-      "expected": [{ "artist": "A", "title": "One", "start": 40, "first": 40, "last": 40, "hits": 1 }]
+      "expected": [{ "artist": "A", "title": "One", "start": 40, "first": 40, "last": 40, "hits": 1, "sure": false }]
     },
     {
       "name": "a one-off hit inside another song is dropped",
@@ -78,7 +78,7 @@
         { "time": 40, "artist": "X", "title": "Wrong", "matchOffset": 0 },
         { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
       ],
-      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 2 }]
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 2, "sure": true }]
     },
     {
       "name": "a one-off hit between two songs is kept",
@@ -90,9 +90,9 @@
         { "time": 130, "artist": "B", "title": "Two", "matchOffset": 30 }
       ],
       "expected": [
-        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2 },
-        { "artist": "X", "title": "Short", "start": 70, "first": 70, "last": 70, "hits": 1 },
-        { "artist": "B", "title": "Two", "start": 100, "first": 100, "last": 130, "hits": 2 }
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2, "sure": true },
+        { "artist": "X", "title": "Short", "start": 70, "first": 70, "last": 70, "hits": 1, "sure": false },
+        { "artist": "B", "title": "Two", "start": 100, "first": 100, "last": 130, "hits": 2, "sure": true }
       ]
     },
     {
@@ -101,7 +101,7 @@
         { "time": 10, "artist": "A", "title": "One", "matchOffset": 0, "weak": true },
         { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 }
       ],
-      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2 }]
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2, "sure": true }]
     },
     {
       "name": "a song with only weak matches is dropped",
@@ -110,7 +110,40 @@
         { "time": 40, "artist": "X", "title": "Wrong", "matchOffset": 90, "weak": true },
         { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
       ],
-      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 70, "last": 70, "hits": 1 }]
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 70, "last": 70, "hits": 1, "sure": false }]
+    },
+    {
+      "name": "two hits at unrelated positions stay doubtful",
+      "samples": [
+        { "time": 10, "artist": "X", "title": "Wrong", "matchOffset": 178 },
+        { "time": 40, "artist": "X", "title": "Wrong", "matchOffset": 29 }
+      ],
+      "expected": [{ "artist": "X", "title": "Wrong", "start": 0, "first": 10, "last": 40, "hits": 2, "sure": false }]
+    },
+    {
+      "name": "weak matches in step at their tempo back each other up",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 5, "weak": true, "rate": 0.86 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 40, "weak": true, "rate": 0.86 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 5, "first": 10, "last": 40, "hits": 2, "sure": true }]
+    },
+    {
+      "name": "a doubtful song that was checked without result is dropped",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "X", "title": "Wrong", "matchOffset": 0, "checked": true },
+        { "time": 50, "artist": "Y", "title": "Stray", "matchOffset": 0, "extra": true }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1, "sure": false }]
+    },
+    {
+      "name": "a doubtful song confirmed by the sample next to it stays",
+      "samples": [
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 0, "checked": true },
+        { "time": 50, "artist": "A", "title": "One", "matchOffset": 10, "extra": true }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 40, "first": 40, "last": 50, "hits": 2, "sure": true }]
     },
     {
       "name": "a song played again after three others is listed twice",
@@ -122,11 +155,11 @@
         { "time": 130, "artist": "A", "title": "One", "matchOffset": 0 }
       ],
       "expected": [
-        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1 },
-        { "artist": "B", "title": "Two", "start": 40, "first": 40, "last": 40, "hits": 1 },
-        { "artist": "C", "title": "Three", "start": 70, "first": 70, "last": 70, "hits": 1 },
-        { "artist": "D", "title": "Four", "start": 100, "first": 100, "last": 100, "hits": 1 },
-        { "artist": "A", "title": "One", "start": 130, "first": 130, "last": 130, "hits": 1 }
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1, "sure": false },
+        { "artist": "B", "title": "Two", "start": 40, "first": 40, "last": 40, "hits": 1, "sure": false },
+        { "artist": "C", "title": "Three", "start": 70, "first": 70, "last": 70, "hits": 1, "sure": false },
+        { "artist": "D", "title": "Four", "start": 100, "first": 100, "last": 100, "hits": 1, "sure": false },
+        { "artist": "A", "title": "One", "start": 130, "first": 130, "last": 130, "hits": 1, "sure": false }
       ]
     }
   ],

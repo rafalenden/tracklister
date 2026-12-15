@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import { fixtures, loadContent } from './load.mjs';
 
 const api = await loadContent();
-const toSamples = (list) => list.map(({ time, weak, ...match }) => ({ time, match, weak }));
+const toSamples = (list) => list.map(({ time, weak, rate, extra, checked, ...match }) => ({ time, match, weak, rate, extra, checked }));
 
 // The same cases run against FileScanner in tests/swift.
 describe('rules shared with the app', () => {
@@ -12,8 +12,8 @@ describe('rules shared with the app', () => {
   }
   for (const { name, samples, expected } of fixtures.tracklists) {
     test(name, () => {
-      const got = api.buildTracklist(toSamples(samples)).map(({ match, start, first, last, hits }) => ({
-        artist: match.artist, title: match.title, start, first, last, hits,
+      const got = api.buildTracklist(toSamples(samples)).map(({ match, start, first, last, hits, sure }) => ({
+        artist: match.artist, title: match.title, start, first, last, hits, sure,
       }));
       assert.deepEqual(got, expected);
     });
@@ -40,10 +40,40 @@ test('building a tracklist leaves the samples in their order', () => {
 test('uncertain songs are copied unless the setting leaves them out', async () => {
   const { prefs, toText } = await loadContent();
   const entries = [
-    { start: 10, hits: 2, match: { artist: 'A', title: 'One' } },
-    { start: 70, hits: 1, match: { artist: 'B', title: 'Two' } },
+    { start: 10, sure: true, match: { artist: 'A', title: 'One' } },
+    { start: 70, sure: false, match: { artist: 'B', title: 'Two' } },
   ];
   assert.equal(toText(entries), '0:10 A - One\n1:10 B - Two');
   prefs.skipUncertain = true;
   assert.equal(toText(entries), '0:10 A - One');
+});
+
+describe('tracklist in the description', () => {
+  test('lines are read with numbers, times and mentions removed', () => {
+    const text = 'My set\n\nTracklist:\n1. Yes Stanley - K?\n02) Nuri @nurivibes & The Lazy Jesus @thelazyjesus — Dutya\n[1:02:03] A-B – C\n4:20 D - E (F - G Remix)\n50 Cent - In Da Club';
+    assert.deepEqual(api.listedSongs(text), [
+      { artist: 'Yes Stanley', title: 'K?' },
+      { artist: 'Nuri & The Lazy Jesus', title: 'Dutya' },
+      { artist: 'A-B', title: 'C' },
+      { artist: 'D', title: 'E (F - G Remix)' },
+      { artist: '50 Cent', title: 'In Da Club' },
+    ]);
+  });
+  test('ordinary text is not a tracklist', () => {
+    assert.deepEqual(api.listedSongs('Recorded live - enjoy\nBooking: me@example.com'), []);
+    assert.deepEqual(api.listedSongs(null), []);
+  });
+  test('recognised songs are found despite different spelling', () => {
+    const same = (artist, title, gotArtist, gotTitle) => api.isListedAs({ artist, title }, { artist: gotArtist, title: gotTitle });
+    assert.ok(same('Yes Stanley', 'K?', 'Donija', 'K? (Yes Stanley Remix)'));
+    assert.ok(same('Banoozled', 'Khan VIP', 'Banoozled', 'Khan (VIP)'));
+    assert.ok(same('djit', 'natfo', 'Dijit', 'Natfo (feat. SD)'));
+    assert.ok(same('Mfinity', 'Contra & Saturna — What I Can Do (Mfinity Remix)', 'Saturna & CØNTRA', 'What I Can Do (Mfinity Remix)'));
+    assert.ok(!same('Kursa & Alicia Kiah', 'Krubera', 'Kursa & Alicia Kiah', 'Benedict'));
+    assert.ok(!same('Coen', 'Yokozuna', 'Someone', 'Yokozuna'));
+  });
+  test('a line written the wrong way round follows the upload', () => {
+    assert.deepEqual(api.namesFor({ artist: 'Aliens', title: 'Jook & Boofy' }, 'Jook & Boofy - Aliens (Out now)'), { artist: 'Jook & Boofy', title: 'Aliens' });
+    assert.deepEqual(api.namesFor({ artist: 'djit', title: 'natfo' }, 'PREMIERE : Dijit - Natfo'), { artist: 'djit', title: 'natfo' });
+  });
 });

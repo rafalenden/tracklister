@@ -13,7 +13,7 @@ const PLAYLIST = Array.from({ length: 120 }, (_, i) => `#EXTINF:10,\n${i}.mp3`).
 const song = (artist = 'A', title = 'One') => ({ ok: true, match: { artist, title, matchOffset: 0 } });
 
 // Loads the script with its panel replaced by a recorder and scans `track`.
-async function setup({ identify = async () => song(), stored = {} } = {}) {
+async function setup({ identify = async () => song(), stored = {}, uploads = [], set = track } = {}) {
   const storage = fakeStorage(stored);
   const sent = [];
   let resolved = 0;
@@ -24,8 +24,10 @@ async function setup({ identify = async () => song(), stored = {} } = {}) {
       return identify(msg, sent.length);
     },
     fetch: async (url) => {
+      if (String(url).includes('/search/tracks')) return response({ collection: uploads });
+      if (String(url).includes('/media/song')) return response({ url: 'https://cdn.sndcdn.com/song/p.m3u8' });
       if (String(url).startsWith('https://api-v2.')) return response({ url: `https://cdn.sndcdn.com/${++resolved}/p.m3u8` });
-      return response(PLAYLIST);
+      return response(String(url).includes('/song/') ? PLAYLIST.split('\n').slice(0, 40).join('\n') : PLAYLIST);
     },
   });
   const panel = { status: '', message: null, entries: [], actions: [] };
@@ -35,7 +37,7 @@ async function setup({ identify = async () => song(), stored = {} } = {}) {
     showMessage: (text, isError = false) => (panel.message = { text, isError }),
     showEntries: (entries) => (panel.entries = entries),
   });
-  api.setCurrent({ track, clientId: 'client' });
+  api.setCurrent({ track: set, clientId: 'client' });
   return { api, panel, sent, storage, labels: () => panel.actions.map((a) => a.label), playlists: () => resolved };
 }
 
@@ -53,7 +55,7 @@ describe('scanning', () => {
 
   test('a saved scan is shown without identifying anything', async () => {
     const samples = [{ time: 10, match: song().match }];
-    const s = await setup({ stored: { [KEY]: { v: 3, complete: true, samples } } });
+    const s = await setup({ stored: { [KEY]: { v: 4, complete: true, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 0);
     assert.equal(s.panel.entries.length, 1);
@@ -62,7 +64,7 @@ describe('scanning', () => {
 
   test('an unfinished scan only identifies what is missing', async () => {
     const samples = [10, 40, 70].map((time) => ({ time, match: song().match }));
-    const s = await setup({ stored: { [KEY]: { v: 3, complete: false, samples } } });
+    const s = await setup({ stored: { [KEY]: { v: 4, complete: false, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 37);
     assert.equal(s.storage.data[KEY].samples.length, 40);
@@ -85,7 +87,7 @@ describe('scanning', () => {
 
   test('a song only ever named at one tempo is left out', async () => {
     const s = await setup({
-      identify: async (msg, n) => (msg.tempos ? { ...song('B', 'Two'), weak: true } : n <= 2 ? song() : { ok: true }),
+      identify: async (msg, n) => (msg.tempos ? { ...song('B', 'Two'), weak: true } : n <= 3 ? song() : { ok: true }),
     });
     await s.api.scan(track);
     assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A']);
@@ -97,19 +99,76 @@ describe('scanning', () => {
     await s.api.scan(track);
     assert.equal(s.sent.length, 5);
     assert.ok(s.sent.every((m) => m.tempos));
-    assert.equal(s.storage.data[KEY].v, 3);
+    assert.equal(s.storage.data[KEY].v, 4);
     assert.equal(s.storage.data[KEY].complete, true);
+  });
+
+  test('a doubtful song is checked right before and after, then dropped', async () => {
+    const at = (msg) => Number(msg.segments[0].match(/(\d+)\.mp3$/)[1]) * 10;
+    const s = await setup({ identify: async (msg) => (at(msg) === 400 ? song('X', 'Wrong') : at(msg) < 400 ? song() : song('B', 'Two')) });
+    await s.api.scan(track);
+    assert.equal(s.sent.length, 42);
+    assert.deepEqual(s.sent.slice(40).map(at).sort(), [390, 410]);
+    assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A', 'B']);
+    assert.equal(s.storage.data[KEY].complete, true);
+  });
+
+  describe('songs listed in the description', () => {
+    const at = (msg) => Number(msg.segments[0].match(/(\d+)\.mp3$/)[1]) * 10;
+    const set = { ...track, description: '1. A - One\n2. B - Two\n3. C - Three' };
+    const media = { transcodings: [{ ...track.media.transcodings[0], url: 'https://api-v2.soundcloud.com/media/song' }] };
+    const uploads = [
+      { ...track, media, id: 1, duration: 200e3, title: 'B - Two', user: { username: 'me' } }, // the set itself
+      { ...track, media, id: 2, duration: 200e3, title: 'Something else', user: { username: 'B' } },
+      { ...track, media, id: 3, duration: 200e3, title: 'B - Two (Original)', user: { username: 'label' }, permalink_url: 'https://soundcloud.com/label/two' },
+    ];
+    const shazam = (msg) => (at(msg) < 500 ? song('A', 'One') : at(msg) < 700 ? { ok: true } : song('C', 'Three'));
+
+    test('are compared with their upload, between their neighbours', async () => {
+      const inSet = (t) => t >= 500 && t < 700;
+      const s = await setup({
+        set, uploads,
+        identify: async (msg) => {
+          if (!msg.reference) return shazam(msg);
+          return { ok: true, ...(inSet(at(msg)) && { match: { matchOffset: at(msg) - 500 }, rate: 1 }) };
+        },
+      });
+      await s.api.scan(set);
+      const compared = s.sent.filter((m) => m.reference);
+      assert.ok(compared.length > 5);
+      assert.ok(compared.every((m) => at(m) <= 730), 'not past the next listed song');
+      assert.deepEqual(s.panel.entries.map((e) => [e.match.artist, e.sure]), [['A', true], ['B', true], ['C', true]]);
+      assert.ok(compared.every((m) => m.reference.segments.length === 20));
+      assert.equal(s.panel.entries[1].match.soundcloudURL, 'https://soundcloud.com/label/two');
+      assert.equal(s.storage.data[KEY].complete, true);
+    });
+
+    test('are left out when the positions do not fit', async () => {
+      const s = await setup({
+        set, uploads,
+        identify: async (msg) => (msg.reference ? { ok: true, match: { matchOffset: 1500 - at(msg) }, rate: 1 } : shazam(msg)),
+      });
+      await s.api.scan(set);
+      assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A', 'C']);
+    });
+
+    test('that cannot be compared do not spoil the scan', async () => {
+      const s = await setup({ set, uploads, identify: async (msg) => (msg.reference ? { ok: false, error: 'no' } : shazam(msg)) });
+      await s.api.scan(set);
+      assert.equal(s.storage.data[KEY].complete, true);
+      assert.deepEqual(s.labels(), ['Copy tracklist', 'Rescan']);
+    });
   });
 
   test('gaps already checked are not checked again', async () => {
     const samples = Array.from({ length: 40 }, (_, i) => ({ time: 10 + 30 * i, match: null, tempos: i < 35 }));
-    const s = await setup({ stored: { [KEY]: { v: 3, complete: false, samples } } });
+    const s = await setup({ stored: { [KEY]: { v: 4, complete: false, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 5);
   });
 
   test('a rescan ignores what was saved', async () => {
-    const s = await setup({ stored: { [KEY]: { v: 3, complete: true, samples: [{ time: 10, match: song('Old').match }] } } });
+    const s = await setup({ stored: { [KEY]: { v: 4, complete: true, samples: [{ time: 10, match: song('Old').match }] } } });
     await s.api.scan(track, { force: true });
     assert.equal(s.sent.length, 40);
     assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A']);

@@ -23,7 +23,7 @@ export function fakeStorage(initial = {}) {
 
 const EXPORTS = [
   'CFG', 'prefs', 'ui', 'fmtTime', 'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage',
-  'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'planSamples', 'sliceFor', 'buildTracklist', 'loadPrefs',
+  'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'planSamples', 'sliceFor', 'buildTracklist', 'listedSongs', 'isListedAs', 'namesFor', 'loadPrefs',
   'SERVICE_IDS', 'songLink', 'serviceLinks', 'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition',
   'heroButton', 'seekTo', 'toText', 'scan', 'onPage', 'linkifyTimestamps',
 ];

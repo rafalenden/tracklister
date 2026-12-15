@@ -53,7 +53,14 @@ enum TrackIdentifier {
 
             let audio = try await download(initURL: initURL, segments: segments)
             var reply: [String: Any] = ["ok": true]
-            if message["tempos"] as? Bool == true {
+            if let reference = message["reference"] as? [String: Any] {
+                // Compare with one given song instead of asking Shazam.
+                let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: TempoSearch.sourceLength(for: window))
+                if let found = try await locate(samples, in: self.reference(reference), window: window) {
+                    reply["match"] = ["matchOffset": found.offset]
+                    reply["rate"] = found.rate
+                }
+            } else if message["tempos"] as? Bool == true {
                 // Second look at a slice that was not recognised as it is.
                 let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: TempoSearch.sourceLength(for: window))
                 let found = try await TempoSearch.search(key: songKey) { rate in
@@ -61,6 +68,7 @@ enum TrackIdentifier {
                 }
                 if let found {
                     reply["match"] = found.match
+                    reply["rate"] = found.rate
                     if !found.confirmed { reply["weak"] = true }
                 }
             } else if let match = try await shazam(decode(audio, fileExtension: ext, skip: skip, duration: window)) {
@@ -179,6 +187,51 @@ enum TrackIdentifier {
         return Array(samples[skipFrames..<skipFrames + min(available, wantFrames)])
     }
 
+    // MARK: - Comparing with a given song
+
+    /// Longest song that is fingerprinted, in seconds.
+    private static let longestReference = 12.0 * 60
+    private static let references = ReferenceCache()
+
+    private static func reference(_ message: [String: Any]) async throws -> SHSignature {
+        let segments = try (message["segments"] as? [String] ?? []).map(validatedURL)
+        guard let first = segments.first, segments.count <= 90 else {
+            throw IdentifyError(message: "Expected between 1 and 90 segments of the song to compare with.")
+        }
+        let initURL = try (message["init"] as? String).map(validatedURL)
+        let ext = (message["ext"] as? String) == "mp3" ? "mp3" : "mp4"
+        // Signed query strings change, the path identifies the stream.
+        return try await references.signature(for: (first.host ?? "") + first.path) {
+            let audio = try await download(initURL: initURL, segments: segments)
+            return try signature(of: await decode(audio, fileExtension: ext, skip: 0, duration: longestReference))
+        }
+    }
+
+    /// Finds where in `reference` the audio comes from, trying several tempos.
+    static func locate(_ samples: [Float], in reference: SHSignature, window: Double) async throws -> (offset: Double, rate: Double)? {
+        let catalog = SHCustomCatalog()
+        try catalog.addReferenceSignature(reference, representing: [SHMediaItem(properties: [.title: "reference"])])
+        for rate in [1] + TempoSearch.rates {
+            let audio = rate == 1
+                ? Array(samples.prefix(Int(window * sampleRate)))
+                : try TempoSearch.stretch(samples, rate: rate, sampleRate: sampleRate, seconds: window)
+            if case .match(let match) = await SHSession(catalog: catalog).result(from: try signature(of: audio)),
+               let item = match.mediaItems.first {
+                return (item.matchOffset, rate)
+            }
+        }
+        return nil
+    }
+
+    static func signature(of samples: [Float]) throws -> SHSignature {
+        guard let buffer = TempoSearch.buffer(samples, sampleRate: sampleRate) else {
+            throw IdentifyError(message: "Could not allocate an audio buffer.")
+        }
+        let generator = SHSignatureGenerator()
+        try generator.append(buffer, at: nil)
+        return generator.signature()
+    }
+
     // MARK: - Shazam
 
     /// Shazam's servers answer HTTP 401 to some requests when several arrive
@@ -187,12 +240,7 @@ enum TrackIdentifier {
     private static let gate = SerialGate()
 
     private static func shazam(_ samples: [Float]) async throws -> [String: Any]? {
-        guard let buffer = TempoSearch.buffer(samples, sampleRate: sampleRate) else {
-            throw IdentifyError(message: "Could not allocate an audio buffer.")
-        }
-        let generator = SHSignatureGenerator()
-        try generator.append(buffer, at: nil)
-        let signature = generator.signature()
+        let signature = try signature(of: samples)
 
         return try await gate.run {
             var attempt = 0
@@ -267,6 +315,25 @@ private actor InitSegmentCache {
         if cache.count > 8 { cache.removeAll() }
         cache[key] = data
         return data
+    }
+}
+
+/// Fingerprints of the last few songs compared with. Requests for the same
+/// song arrive together, so later ones wait for the first one's download.
+private actor ReferenceCache {
+    private var tasks: [(key: String, task: Task<SHSignature, Error>)] = []
+
+    func signature(for key: String, make: @escaping @Sendable () async throws -> SHSignature) async throws -> SHSignature {
+        if let hit = tasks.first(where: { $0.key == key }) { return try await hit.task.value }
+        let task = Task { try await make() }
+        tasks.append((key, task))
+        if tasks.count > 3 { tasks.removeFirst() }
+        do {
+            return try await task.value
+        } catch {
+            tasks.removeAll { $0.key == key }
+            throw error
+        }
     }
 }
 

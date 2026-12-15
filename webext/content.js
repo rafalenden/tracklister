@@ -153,6 +153,33 @@
     throw new Error('Unexpected stream playlist layout.');
   }
 
+  // Some tracklists have a line the wrong way round ("Title - Artist"). The
+  // upload's own title, when it reads "Artist - Title", tells.
+  function namesFor(listed, uploadTitle) {
+    const m = (uploadTitle ?? '').match(/^(.+?) [-–—] (.+)$/);
+    const within = (name, text) => wordsOf(name).every((w) => hasWord(wordsOf(text), w));
+    const swapped = m && within(listed.title, m[1]) && within(listed.artist, m[2]);
+    return swapped ? { artist: listed.title, title: listed.artist } : { artist: listed.artist, title: listed.title };
+  }
+
+  // Uploads on SoundCloud that may be the song on a tracklist line. The audio
+  // decides in the end, so this only has to keep the list short.
+  async function searchOriginals(listed, setId, clientId) {
+    const words = wordsOf(`${listed.artist} ${listed.title}`);
+    const u = new URL('https://api-v2.soundcloud.com/search/tracks');
+    u.searchParams.set('q', words.join(' '));
+    u.searchParams.set('client_id', clientId);
+    u.searchParams.set('limit', '10');
+    const res = await fetch(u);
+    if (!res.ok) return [];
+    const found = (await res.json()).collection ?? [];
+    return found
+      .filter((t) => t.id !== setId && t.duration > 45e3 && t.duration < 12 * 60e3)
+      .filter((t) => isListedAs(listed, { artist: t.user?.username, title: t.title }) ||
+        words.every((w) => hasWord(wordsOf(`${t.user?.username} ${t.title}`), w)))
+      .slice(0, 3);
+  }
+
   // ----------------------------------------------------------- sample plan
 
   // One sample per `step` seconds, snapped to a segment boundary so no audio
@@ -193,34 +220,101 @@
   const keyOf = (m) =>
     `${m.artist ?? ''}|${m.title ?? ''}`.toLowerCase().replace(/\s+/g, ' ').trim() || String(m.shazamID ?? '');
 
+  // Shazam also says where in the song a sample sits. Two samples of a song
+  // that is really playing move through it in step with the set (allowing for
+  // the tempo it was recognised at); wrong guesses land on random positions.
+  function inStep(a, b) {
+    if (a.time > b.time) [a, b] = [b, a];
+    const passed = b.time - a.time;
+    const moved = b.match.matchOffset - a.match.matchOffset;
+    return passed > 0 && passed <= 120 && Math.abs(moved - passed / (b.rate ?? a.rate ?? 1)) <= passed * 0.12 + 1;
+  }
+
   function buildTracklist(samples) {
-    const sorted = [...samples].sort((a, b) => a.time - b.time);
-    // A weak match only counts for a song that is also clearly heard.
-    const sure = new Set(samples.filter((s) => s.match && !s.weak).map((s) => keyOf(s.match)));
+    const sorted = samples.filter((s) => s.match).sort((a, b) => a.time - b.time);
+    const sameSong = new Map();
+    for (const s of sorted) {
+      const key = keyOf(s.match);
+      if (!sameSong.has(key)) sameSong.set(key, []);
+      sameSong.get(key).push(s);
+    }
     const entries = [];
     let lastHitEnd = 0;
     for (const s of sorted) {
-      if (!s.match) continue;
       const key = keyOf(s.match);
-      if (s.weak && !sure.has(key)) continue;
+      // A weak match (named at one tempo only) needs support: the song is
+      // clearly heard elsewhere, or another weak match is in step with it.
+      if (s.weak && !sameSong.get(key).some((o) => !o.weak || inStep(o, s))) continue;
       // Tolerate a couple of foreign hits in between (transitions, misfires).
       const recent = entries.slice(-3).find((e) => e.key === key);
       if (recent) {
         recent.hits += 1;
         recent.last = s.time;
+        recent.samples.push(s);
       } else {
         // Shazam reports where in the song the slice sits, which lets us
         // back-date the start to before the first sample that caught it.
         const offset = Number.isFinite(s.match.matchOffset) ? s.match.matchOffset : 0;
         const start = Math.min(s.time, Math.max(lastHitEnd, s.time - Math.max(0, offset)));
-        entries.push({ key, match: s.match, start, first: s.time, last: s.time, hits: 1 });
+        entries.push({ key, match: s.match, start, first: s.time, last: s.time, hits: 1, samples: [s] });
       }
       lastHitEnd = s.time;
     }
-    // A one-off hit in the middle of a song that was heard both before and
-    // after it is almost always a wrong guess, so leave it out.
+    for (const e of entries) {
+      e.sure = e.hits > 2 || e.samples.some((a, i) => e.samples.some((b, k) => k > i && inStep(a, b)));
+    }
     return entries.filter(
-      (e) => e.hits > 1 || !entries.some((o) => o.hits > 1 && o.first < e.first && o.last > e.first)
+      (e) =>
+        e.sure ||
+        // Doubtful, and the samples next to it did not back it up.
+        (!e.samples.every((s) => s.checked || s.extra) &&
+          // Doubtful, in the middle of a song that was heard both before and
+          // after it: almost always a wrong guess.
+          !entries.some((o) => o.hits > 1 && o !== e && o.first < e.first && o.last > e.last))
+    );
+  }
+
+  // ------------------------------------------------- tracklist in the text
+
+  const wordsOf = (text) =>
+    (text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+  // Equal, or one typo apart ("djit" and "Dijit").
+  function sameWord(a, b) {
+    if (a === b) return true;
+    if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    const rest = (x, skip) => x.slice(i + skip);
+    return rest(a, 1) === rest(b, 1) || rest(a, 1) === rest(b, 0) || rest(a, 0) === rest(b, 1);
+  }
+  const hasWord = (words, word) => words.some((w) => sameWord(w, word));
+
+  // The "Artist - Title" lines of a description, or [] if it has no tracklist.
+  function listedSongs(description) {
+    const songs = [];
+    for (const raw of (description ?? '').split(/\r?\n/)) {
+      const line = raw
+        .replace(/(^|\s)@[\w-]+/g, '$1') // mentions
+        .replace(/^\s*(\d{1,3}\s*[.)]\s*)?([[(]?\d{1,2}(:\d{2}){1,2}[\])]?)?[\s\-–—|]*/, '') // "12." and "[1:02:03]"
+        .replace(/\s+/g, ' ')
+        .trim();
+      const m = line.match(/^(.+?) [-–—] (.+)$/);
+      if (m && line.length <= 150 && wordsOf(m[1]).length && wordsOf(m[2]).length) songs.push({ artist: m[1], title: m[2] });
+    }
+    return songs.length >= 3 ? songs : [];
+  }
+
+  // Whether a recognised song is the one written on a line. Names are rarely
+  // spelled the same, so the title has to fit and one artist word is enough.
+  function isListedAs(listed, match) {
+    const line = wordsOf(`${listed.artist} ${listed.title}`);
+    const bare = (title) => wordsOf((title ?? '').replace(/[([].*?[)\]]/g, ' '));
+    const name = wordsOf(`${match.artist} ${match.title}`);
+    const fits = (words, within) => words.length > 0 && words.every((w) => hasWord(within, w));
+    return (
+      (fits(bare(match.title), line) || fits(bare(listed.title), wordsOf(match.title))) &&
+      wordsOf(listed.artist).some((w) => hasWord(name, w))
     );
   }
 
@@ -281,6 +375,7 @@
     const q = encodeURIComponent(`${match.artist ?? ''} ${match.title ?? ''}`.trim());
     const apple = https(match.appleMusicURL);
     const shazam = https(match.webURL);
+    const original = https(match.soundcloudURL);
     const urls = {
       'Apple Music': apple,
       Shazam: shazam,
@@ -288,13 +383,13 @@
       YouTube: q && `https://www.youtube.com/results?search_query=${q}`,
       Bandcamp: q && `https://bandcamp.com/search?q=${q}&item_type=t`,
       Beatport: q && `https://www.beatport.com/search?q=${q}`,
-      SoundCloud: q && `https://soundcloud.com/search/sounds?q=${q}`,
+      SoundCloud: original ?? (q && `https://soundcloud.com/search/sounds?q=${q}`),
       Tidal: q && `https://tidal.com/search?q=${q}`,
       Deezer: q && `https://www.deezer.com/search/${q}`,
       Discogs: q && `https://www.discogs.com/search/?q=${q}&type=all`,
       'More…': apple && songLink(apple),
     };
-    const exact = new Set(['Apple Music', 'Shazam']);
+    const exact = new Set(['Apple Music', 'Shazam', ...(original ? ['SoundCloud'] : [])]);
     return prefs.services
       .filter((x) => x.on && urls[x.id])
       .map(({ id }) => [id, urls[id], id === 'More…' ? 'More services (song.link)' : exact.has(id) ? id : `Search on ${id}`]);
@@ -688,7 +783,7 @@
         const label = fmtTime(e.start);
         if (item.time.textContent !== label) item.time.textContent = label;
         item.row.dataset.start = String(e.start);
-        item.row.classList.toggle('weak', e.hits <= 1);
+        item.row.classList.toggle('weak', !e.sure);
         wanted.push([id, item.row]);
       }
       const keep = new Set(wanted.map(([id]) => id));
@@ -1002,10 +1097,9 @@
 
   // One "1:05:30 Artist - Title" line per song: the bare timestamp at the start
   // of the line is the form SoundCloud turns into a link that seeks the track.
-  // With the "skip uncertain" setting on, songs heard in only one sample (the
-  // dimmed rows) are left out.
+  // With the "skip uncertain" setting on, the dimmed rows are left out.
   const toText = (entries) =>
-    entries.filter((e) => !prefs.skipUncertain || e.hits > 1).map((e) => `${fmtTime(e.start)} ${[e.match.artist, e.match.title].filter(Boolean).join(' - ')}`).join('\n');
+    entries.filter((e) => !prefs.skipUncertain || e.sure).map((e) => `${fmtTime(e.start)} ${[e.match.artist, e.match.title].filter(Boolean).join(' - ')}`).join('\n');
 
   function finishedActions(track, entries) {
     ui.setActions([
@@ -1039,7 +1133,7 @@
       clearTimeout(saveTimer);
       saveTimer = null;
       return ext.storage.local
-        .set({ [cacheKey]: { v: 3, at: Date.now(), complete, samples } })
+        .set({ [cacheKey]: { v: 4, at: Date.now(), complete, samples } })
         .catch(() => {});
     };
     const saveSoon = () => {
@@ -1055,9 +1149,16 @@
         if (!alive()) return;
         if (Array.isArray(cached?.samples)) {
           samples.push(...cached.samples);
-          // Before version 3 the gaps were not checked at other tempos, so
-          // those scans carry on with that instead of counting as finished.
-          if (cached.complete && cached.v >= 3) {
+          // Older scans tried fewer tempos and did not check doubtful songs,
+          // so they carry on with that instead of counting as finished.
+          if (!(cached.v >= 4)) {
+            for (const s of samples) {
+              if (s.match && !s.weak) continue;
+              s.match = null;
+              delete s.weak;
+              delete s.tempos;
+            }
+          } else if (cached.complete) {
             const entries = buildTracklist(samples);
             ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
             ui.setStatus(`${entries.length} tracks (saved)`);
@@ -1081,14 +1182,13 @@
       let pl = await resolvePlaylist(track, clientId);
       if (!alive()) return;
 
-      const sampleAt = new Map(samples.map((s) => [timeKey(s.time), s]));
-      const fullPlan = planSamples(pl);
+      const sampleAt = new Map(samples.filter((s) => !s.original).map((s) => [timeKey(s.time), s]));
       const sampleOf = (segIdx) => sampleAt.get(timeKey(pl.segments[segIdx].start));
-      let plan = fullPlan.filter((segIdx) => !sampleOf(segIdx));
-      const already = fullPlan.length - plan.length;
-      // Second pass: samples without a match are tried again at other tempos,
-      // because DJs speed songs up or slow them down further than Shazam allows.
-      let tempos = false;
+      const fullPlan = planSamples(pl);
+      let plan = []; // segments the current pass asks about
+      let pass = {}; // { label, tempos, extra }
+      let extras = 0;
+      let cursor = 0;
       let done = 0;
       let failures = 0;
       let failed = 0;
@@ -1111,19 +1211,17 @@
       const render = () => {
         const entries = buildTracklist(samples);
         ui.showEntries(entries, onSeek, 'Listening… nothing recognised yet.');
-        const step = tempos ? `${done}/${plan.length} gaps` : `${already + done}/${fullPlan.length} samples`;
         // A sample without a match is only half done until its second pass.
-        const settled = samples.reduce((sum, s) => sum + (s.match || s.tempos ? 1 : 0.5), 0);
-        ui.setStatus(`${step} · ${entries.length} tracks`, {
+        let settled = 0;
+        for (const x of sampleAt.values()) settled += x.match || x.tempos ? 1 : 0.5;
+        ui.setStatus(`${done}/${plan.length} ${pass.label} · ${entries.length} tracks`, {
           busy: true,
-          progress: Math.min(1, settled / fullPlan.length),
+          progress: Math.min(1, settled / (fullPlan.length + extras)),
         });
       };
 
       ui.setActions([{ label: 'Stop', onClick: () => (stopped = true) }]);
-      render();
 
-      let cursor = 0;
       const worker = async () => {
         while (alive() && !fatal && !stopped && cursor < plan.length) {
           const segIdx = plan[cursor++];
@@ -1132,7 +1230,7 @@
             const gen = generation;
             const slice = sliceFor(pl, segIdx);
             const request = { init: pl.init, segments: slice.segments, ext: pl.ext, window: CFG.window };
-            if (tempos) request.tempos = true;
+            if (pass.tempos) request.tempos = true;
             res = await nativeIdentify(request);
             if (res?.ok || ![401, 403, 410].includes(res?.status)) break;
             // Signed segment URLs expire; fetch a fresh playlist and retry once.
@@ -1141,13 +1239,17 @@
           const time = pl.segments[segIdx].start;
           if (res?.ok) {
             // Keep the result even if the user has navigated away meanwhile.
-            if (tempos) {
-              Object.assign(sampleOf(segIdx), { match: res.match ?? null, tempos: true, weak: !!res.weak });
-            } else {
-              const sample = { time, match: res.match ?? null };
+            let sample = sampleOf(segIdx);
+            if (!sample) {
+              sample = { time };
+              if (pass.extra) sample.extra = true;
               samples.push(sample);
               sampleAt.set(timeKey(time), sample);
             }
+            sample.match = res.match ?? null;
+            if (pass.tempos) sample.tempos = true;
+            if (res.rate) sample.rate = res.rate;
+            if (res.weak) sample.weak = true;
             saveSoon();
           }
           if (!alive()) return;
@@ -1165,23 +1267,105 @@
           render();
         }
       };
-      const runPlan = () => Promise.all(Array.from({ length: CFG.concurrency }, worker));
-      await runPlan();
-      if (alive() && !fatal && !stopped) {
-        plan = fullPlan.filter((segIdx) => {
-          const sample = sampleOf(segIdx);
-          return sample && !sample.match && !sample.tempos;
-        });
-        tempos = true;
+      const going = () => alive() && !fatal && !stopped;
+      const runPass = async (segments, nextPass) => {
+        if (!going() || !segments.length) return;
+        plan = segments;
+        pass = nextPass;
         cursor = 0;
         done = 0;
-        if (plan.length) {
-          render();
-          await runPlan();
-        }
-      }
+        render();
+        await Promise.all(Array.from({ length: CFG.concurrency }, worker));
+      };
+      const allSegments = pl.segments.map((_, i) => i);
+      const runPasses = async (segments, label, extra = false) => {
+        // While resuming, what was already sampled is skipped.
+        await runPass(segments.filter((i) => !sampleOf(i)), { label, extra });
+        // Samples without a match are tried again at other tempos, because DJs
+        // speed songs up or slow them down further than Shazam allows.
+        const blank = (i) => sampleOf(i) && !sampleOf(i).match && !sampleOf(i).tempos;
+        await runPass(allSegments.filter(blank), { label: 'gaps', tempos: true });
+      };
 
-      complete = !fatal && !stopped && alive() && failed === 0 && cursor >= plan.length;
+      // Songs named in the description that Shazam did not find (it may not
+      // have them at all) are compared with their own upload on SoundCloud.
+      // This is a bonus: when it fails, the scan still counts as finished.
+      const findOriginals = async () => {
+        const listed = listedSongs(track.description);
+        for (const [n, song] of listed.entries()) {
+          if (!going()) return;
+          const entries = buildTracklist(samples);
+          const entryOf = (x) => entries.find((e) => isListedAs(x, e.match));
+          if (entryOf(song)) continue;
+          ui.setStatus(`looking for ${song.title} · ${entries.length} tracks`, { busy: true, progress: 1 });
+          // It plays somewhere between the songs listed around it.
+          const from = listed.slice(0, n).map(entryOf).findLast(Boolean)?.start ?? 0;
+          const to = listed.slice(n + 1).map(entryOf).find(Boolean)?.first ?? pl.duration;
+          const segments = allSegments.filter((i) => {
+            const x = pl.segments[i];
+            return x.start >= from && x.start <= to && x.start + CFG.window / 2 < pl.duration;
+          });
+          const candidates = await searchOriginals(song, track.id, clientId).catch(() => []);
+          for (const upload of candidates) {
+            const hits = await locate(upload, song, segments).catch(() => []);
+            if (!going()) return;
+            if (!hits.length) continue;
+            samples.push(...hits);
+            saveSoon();
+            break;
+          }
+        }
+      };
+
+      // Where `upload` plays within `segments` of the set, as samples.
+      const locate = async (upload, song, segments) => {
+        const own = await resolvePlaylist(upload, clientId);
+        if (own.snipped || own.segments.length > 90) return [];
+        const reference = { init: own.init, segments: own.segments.map((x) => x.url), ext: own.ext };
+        const match = {
+          ...namesFor(song, upload.title),
+          artworkURL: upload.artwork_url ?? upload.user?.avatar_url,
+          soundcloudURL: upload.permalink_url,
+        };
+        const hits = [];
+        // About every 20 seconds is enough: a song plays for longer than that.
+        const queue = [];
+        for (const i of segments) {
+          if (!queue.length || pl.segments[i].start >= pl.segments[queue.at(-1)].start + 19) queue.push(i);
+        }
+        const listen = async () => {
+          while (going() && queue.length) {
+            const { time, segments: urls } = sliceFor(pl, queue.shift());
+            const gen = generation;
+            const res = await nativeIdentify({ init: pl.init, segments: urls, ext: pl.ext, window: CFG.window, reference });
+            if ([401, 403, 410].includes(res?.status)) await refresh(gen).catch(() => {});
+            if (!res?.match) continue;
+            hits.push({ time, match: { ...match, matchOffset: res.match.matchOffset }, rate: res.rate, original: true });
+          }
+        };
+        await Promise.all(Array.from({ length: CFG.concurrency }, listen));
+        // Only positions that move along with the set are the song itself, and
+        // not just a sound it shares with another one.
+        return hits.filter((a) => hits.some((b) => b !== a && inStep(a, b)));
+      };
+
+      await runPasses(fullPlan, 'samples');
+
+      // A doubtful song is settled by listening right before and after it.
+      const doubtful = buildTracklist(samples).filter((e) => !e.sure).flatMap((e) => e.samples);
+      const around = new Set();
+      for (const { time } of doubtful) {
+        around.add(pl.segments.findLastIndex((x) => x.start <= time - 8));
+        around.add(pl.segments.findIndex((x) => x.start >= time + 8 && x.start + CFG.window / 2 < pl.duration));
+      }
+      const nearby = [...around].filter((i) => i >= 0 && !sampleOf(i));
+      extras = nearby.length;
+      await runPasses(nearby, 'checks', true);
+      if (going() && failed === 0) for (const x of doubtful) x.checked = true;
+
+      if (going()) await findOriginals();
+
+      complete = !fatal && !stopped && alive() && failed === 0;
       await saveNow();
       if (!alive()) return;
 
