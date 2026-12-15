@@ -545,28 +545,11 @@
       artLink.append(art);
       const meta = el('div', 'meta');
       // Title and artist act as one target: hovering either underlines both,
-      // clicking copies "Artist - Title".
+      // clicking jumps to the song, like its time code.
       const names = el('div', 'names');
       names.setAttribute('role', 'button');
-      const song = el('span', 'song', e.match.title || 'Unknown title');
-      const artist = el('span', 'artist', e.match.artist || '');
-      names.append(song, artist);
-      names.addEventListener('click', async () => {
-        if (names.dataset.busy) return;
-        const text = [e.match.artist, e.match.title].filter(Boolean).join(' - ');
-        try {
-          await navigator.clipboard.writeText(text);
-        } catch {
-          return;
-        }
-        names.dataset.busy = '1';
-        const original = artist.textContent;
-        artist.textContent = 'Copied';
-        setTimeout(() => {
-          artist.textContent = original;
-          delete names.dataset.busy;
-        }, 1000);
-      });
+      names.append(el('span', 'song', e.match.title || 'Unknown title'), el('span', 'artist', e.match.artist || ''));
+      names.addEventListener('click', () => seekHandler(Number(row.dataset.start), time));
       meta.append(names);
       const links = el('div', 'links');
       const renderLinks = () => {
