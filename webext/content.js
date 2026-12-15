@@ -339,12 +339,15 @@
     .panel.configuring .settings { display: block; }
     .panel.configuring .body, .panel.configuring .actions { display: none; }
     .settings h4 { margin: 4px 12px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
-    .svc { display: flex; align-items: center; gap: 8px; padding: 4px 12px; }
-    .svc.off .name, .svc.off svg { opacity: .4; }
+    .svc { display: flex; align-items: center; padding: 0 6px 0 12px; }
+    .svc.dragging { background: #2e2e2e; }
+    .svc .toggle { display: flex; align-items: center; gap: 8px; flex: 1; padding: 5px 0; cursor: pointer; }
+    .svc.off .name, .svc.off .toggle svg { opacity: .4; }
     .svc svg { width: 15px; height: 15px; fill: #c8c8c8; flex: none; }
-    .svc .name { flex: 1; }
-    .svc button { padding: 1px 7px; }
-    .svc button:disabled { opacity: .3; cursor: default; }
+    .svc .grip { display: flex; padding: 5px 6px; cursor: grab; touch-action: none; }
+    .svc .grip svg { fill: #6f6f6f; }
+    .svc .grip:hover svg, .svc.dragging .grip svg { fill: #f50; }
+    .svc.dragging .grip { cursor: grabbing; }
     .svc input { accent-color: #f50; margin: 0; }
     .actions { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #2c2c2c; }
   `;
@@ -354,6 +357,7 @@
 
     const GEAR =
       'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
+    const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
     // Whether header clicks update the saved open/closed preference.
     let rememberCollapse = true;
 
@@ -375,9 +379,11 @@
         for (const item of rows.values()) item.renderLinks();
       };
       els.settings.replaceChildren(
-        el('h4', null, 'Services'),
-        ...list.map((svc, i) => {
-          const row = el('label', svc.on ? 'svc' : 'svc off');
+        el('h4', null, 'Services · drag to reorder'),
+        ...list.map((svc) => {
+          const row = el('div', svc.on ? 'svc' : 'svc off');
+          row.dataset.id = svc.id;
+          const toggle = el('label', 'toggle');
           const box = el('input');
           box.type = 'checkbox';
           box.checked = svc.on;
@@ -385,21 +391,53 @@
             svc.on = box.checked;
             changed();
           });
-          const move = (label, delta, title) => {
-            const b = el('button', null, label);
-            b.title = title;
-            b.disabled = i + delta < 0 || i + delta >= list.length;
-            b.addEventListener('click', (e) => {
-              e.preventDefault();
-              list.splice(i + delta, 0, list.splice(i, 1)[0]);
-              changed();
-            });
-            return b;
-          };
-          row.append(box, icon(ICONS[svc.id]), el('span', 'name', svc.id), move('↑', -1, 'Move up'), move('↓', 1, 'Move down'));
+          toggle.append(box, icon(ICONS[svc.id]), el('span', 'name', svc.id));
+          const grip = el('span', 'grip');
+          grip.title = 'Drag to reorder';
+          grip.append(icon(GRIP));
+          makeDraggable(row, grip, () => {
+            const order = [...els.settings.querySelectorAll('.svc')].map((r) => r.dataset.id);
+            list.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+            changed();
+          });
+          row.append(toggle, grip);
           return row;
         })
       );
+    }
+
+    // Drag a row by its grip: the row follows the pointer by swapping places
+    // with its neighbours, and `onDrop` runs once when it is released.
+    function makeDraggable(row, grip, onDrop) {
+      grip.addEventListener('pointerdown', (down) => {
+        if (down.button !== 0) return;
+        down.preventDefault();
+        row.classList.add('dragging');
+        let moved = false;
+        const onMove = (e) => {
+          const others = [...row.parentElement.querySelectorAll('.svc')].filter((r) => r !== row);
+          const next = others.find((r) => {
+            const box = r.getBoundingClientRect();
+            return e.clientY < box.top + box.height / 2;
+          });
+          if (next ? row.nextElementSibling !== next : row !== row.parentElement.lastElementChild) {
+            row.parentElement.insertBefore(row, next ?? null);
+            moved = true;
+          }
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onUp, true);
+          window.removeEventListener('pointercancel', onUp, true);
+          row.classList.remove('dragging');
+          if (moved) onDrop();
+        };
+        // Listen on the window: moving the row in the DOM mid-drag would drop
+        // a pointer capture held by its grip.
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onUp, true);
+      });
     }
 
     const el = (tag, cls, text) => {
