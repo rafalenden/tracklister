@@ -349,6 +349,7 @@
     .svc .grip:hover svg, .svc.dragging .grip svg { fill: #f50; }
     .svc.dragging .grip { cursor: grabbing; }
     .svc input { accent-color: #f50; margin: 0; }
+    .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #2c2c2c; }
   `;
 
@@ -673,13 +674,15 @@
       els.panel.classList.toggle('collapsed', on);
     };
 
+    const expandStatus = (on) => els?.status.classList.toggle('wrap', on);
+
     // Step aside while SoundCloud shows a dialog (track editor, sign-in…),
     // so the panel never sits on top of the dialog's own buttons.
     const setHidden = (on) => {
       if (host) host.style.display = on ? 'none' : '';
     };
 
-    return { setHidden, mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
+    return { setHidden, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
   })();
 
   // ------------------------------------------------------------------ seek
@@ -705,25 +708,21 @@
       new URL(track.permalink_url || location.href).pathname
     );
 
-  function gesture(target, x, y) {
-    const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0 };
-    const fire = (el, Type, name, extra) => el.dispatchEvent(new Type(name, { ...init, ...extra }));
-    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
-    // Hover first: players often take the seek position from the last move.
-    fire(target, PointerEvent, 'pointermove', pointer);
-    fire(target, MouseEvent, 'mousemove');
-    fire(target, PointerEvent, 'pointerdown', { ...pointer, buttons: 1 });
-    fire(target, MouseEvent, 'mousedown', { buttons: 1 });
-    fire(target, PointerEvent, 'pointerup', pointer);
-    fire(target, MouseEvent, 'mouseup');
-    fire(target, MouseEvent, 'click');
-  }
-
-  function clickAtFraction(el, fraction) {
-    const r = el.getBoundingClientRect();
+  // SoundCloud's progress bar starts a scrub on mousedown and seeks on the
+  // next mouseup, to (clientX - bar left) / bar width of the media duration.
+  function scrubTo(bar, fraction) {
+    const r = bar.getBoundingClientRect();
     if (!r.width) return false;
-    const x = r.left + r.width * Math.min(0.999, Math.max(0, fraction));
-    gesture(el, x, r.top + r.height / 2);
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      button: 0,
+      clientX: r.left + r.width * Math.min(0.9995, Math.max(0, fraction)),
+      clientY: r.top + r.height / 2,
+    };
+    bar.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
+    bar.dispatchEvent(new MouseEvent('mouseup', init));
     return true;
   }
 
@@ -731,48 +730,73 @@
   // after it; landing even a second early would show the previous song.
   const onTarget = (pos, sec) => pos >= sec && pos <= sec + 5;
 
-  // Waits for the player clock to settle after a seek and returns it.
-  const settle = async (sec) => {
+  // Waits for the player clock to react to a seek and returns it.
+  const settle = async (sec, before) => {
     let pos = NaN;
-    for (let i = 0; i < 10; i++) {
-      await sleep(150);
+    let moved = 0;
+    for (let i = 0; i < 24; i++) {
+      await sleep(125);
       pos = playerPosition();
       if (onTarget(pos, sec)) break;
+      // Away from where it was, and holding still: the seek has landed.
+      if (Number.isFinite(pos) && Math.abs(pos - before) > 3 && ++moved >= 3) break;
     }
     return pos;
   };
 
   async function seekTo(sec, track) {
-    const total = track.duration / 1000;
-    if (!(total > 0)) return false;
+    const trace = [];
+    const finish = (ok) => {
+      seekTo.lastTrace = `wanted ${Math.round(sec)}s, player length ${playerDuration()}s: ${trace.join(', ')}`;
+      return ok;
+    };
 
-    // Make this track the one in the player first.
+    // The progress bar only controls the track that is in the player.
     if (!isLoadedInPlayer(track)) {
       document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play')?.click();
-      for (let i = 0; i < 30 && !isLoadedInPlayer(track); i++) await sleep(100);
+      for (let i = 0; i < 40 && !isLoadedInPlayer(track); i++) await sleep(100);
+      await sleep(300);
+    }
+    if (!isLoadedInPlayer(track) || !timeline()) {
+      trace.push('track is not in the player');
+      return finish(false);
     }
 
-    // Click the hero waveform (its top canvas is what receives real clicks),
-    // then the bottom timeline, each time correcting by however far off the
-    // previous click landed.
-    const canvases = document.querySelectorAll('.fullHero .waveform__scene canvas, .l-listen-hero .waveform__scene canvas');
-    const canvas = canvases[canvases.length - 1];
-    const aim = Math.min(total - 1, sec + 1.5);
-    let fraction = aim / total;
+    const length = playerDuration() || track.duration / 1000;
+    // The player can land a few seconds short of where it was asked to go
+    // (it snaps back to the start of an audio chunk), so each retry asks for
+    // that much more. If that overshoots the song's start by a lot, go back
+    // to the closest landing that was still before it.
+    const first = Math.min(length - 1, sec + 0.5);
+    let aim = first;
     let pos = NaN;
+    let early = null; // closest landing before the start: { aim, pos }
     for (let attempt = 0; attempt < 4 && !onTarget(pos, sec); attempt++) {
-      const target = attempt < 2 && canvas ? canvas : isLoadedInPlayer(track) ? timeline() : null;
-      if (!target) continue;
-      if (Number.isFinite(pos)) fraction += (aim - pos) / (playerDuration() || total);
-      if (!clickAtFraction(target, fraction)) continue;
-      pos = await settle(sec);
+      const before = playerPosition();
+      if (!scrubTo(timeline(), aim / length)) {
+        trace.push('bar has no size');
+        break;
+      }
+      pos = await settle(sec, before);
+      trace.push(`${Math.round(aim)}: ${before}→${pos}`);
+      if (!Number.isFinite(pos) || Math.abs(pos - before) <= 3) continue; // did not move yet; try again
+      if (pos < sec) {
+        if (!early || pos > early.pos) early = { aim, pos };
+        aim = Math.min(length - 1, aim + (sec - pos) + 0.5);
+      } else if (pos > sec + 5) {
+        if (early) {
+          scrubTo(timeline(), early.aim / length);
+          pos = await settle(sec, pos);
+          trace.push(`back to ${Math.round(early.aim)}: →${pos}`);
+        }
+        break;
+      }
     }
-    const ok = Math.abs(pos - sec) <= 15;
 
     // Whatever happened above, the song should be playing afterwards.
     for (let i = 0; i < 6 && !isPlaying(); i++) await sleep(150);
-    if (!isPlaying() && isLoadedInPlayer(track)) document.querySelector('.playControls__play')?.click();
-    return ok;
+    if (!isPlaying()) document.querySelector('.playControls__play')?.click();
+    return finish(Math.abs(pos - sec) <= 10);
   }
 
   // ------------------------------------------------------------------ scan
@@ -818,10 +842,14 @@
         return;
       }
       button.textContent = 'failed';
+      // Temporary diagnostic so a failed jump can be reported precisely.
+      ui.setStatus(`jump failed · ${seekTo.lastTrace ?? ''}`);
+      ui.expandStatus(true);
       setTimeout(() => {
         delete button.dataset.busy;
         button.textContent = fmtTime(sec);
       }, 1500);
+      setTimeout(() => ui.expandStatus(false), 20000);
     };
 
     // Results are written to the cache while the scan runs, so a reload or a
