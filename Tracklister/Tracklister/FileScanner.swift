@@ -212,8 +212,9 @@ nonisolated enum FileScanner {
     }
 
     /// One "1:05:30 Artist - Title" line per song, the same text the extension copies.
+    /// Songs heard in only one sample (the dimmed rows) are left out.
     static func text(for tracks: [DetectedTrack]) -> String {
-        tracks.map { track in
+        tracks.filter { $0.hits > 1 }.map { track in
             let name = [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " - ")
             return "\(timestamp(track.start)) \(name)"
         }.joined(separator: "\n")
