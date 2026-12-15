@@ -735,6 +735,24 @@
     return !!href && length > 0 && Math.abs(length - track.duration / 1000) <= 1.5;
   };
 
+  // SoundCloud's play buttons ignore a bare click(): they only react to a
+  // whole mouse press (down, up, click) at a point on the button.
+  function press(target) {
+    if (!target) return false;
+    const r = target.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: window,
+      button: 0,
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+    };
+    for (const type of ['mousedown', 'mouseup', 'click']) target.dispatchEvent(new MouseEvent(type, init));
+    return true;
+  }
+
   // SoundCloud's progress bar starts a scrub on mousedown and seeks on the
   // next mouseup, to (clientX - bar left) / bar width of the media duration.
   function scrubTo(bar, fraction) {
@@ -783,10 +801,10 @@
     // started first, right here in the user's click (browsers only allow
     // audio to start from one), and the jump follows once it is running.
     if (!isLoadedInPlayer(track)) {
-      document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play')?.click();
+      press(document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play'));
       trace.push('started from the page');
     } else if (!isPlaying()) {
-      document.querySelector('.playControls__play')?.click();
+      press(document.querySelector('.playControls__play'));
       trace.push('started from the player');
     }
     for (let i = 0; i < 60 && !(isLoadedInPlayer(track) && isPlaying() && timeline()); i++) await sleep(100);
@@ -831,7 +849,7 @@
 
     // Whatever happened above, the song should be playing afterwards.
     for (let i = 0; i < 6 && !isPlaying(); i++) await sleep(150);
-    if (!isPlaying()) document.querySelector('.playControls__play')?.click();
+    if (!isPlaying()) press(document.querySelector('.playControls__play'));
     return finish(Math.abs(pos - sec) <= 10);
   }
 
