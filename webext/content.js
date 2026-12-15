@@ -300,7 +300,11 @@
   const STYLE = `
     :host { all: initial; }
     .panel {
-      position: fixed; right: 16px; bottom: 64px; z-index: 2147483000;
+      position: fixed; right: 16px; bottom: var(--panel-bottom, 64px);
+      /* SoundCloud's own levels: content 100, menus 900, header 1000, player
+         1001, dialogs 2000; inside its frame: sidebars and dialogs 1200. Stay
+         above the content and below the rest. */
+      z-index: 850;
       width: 400px; max-height: min(70vh, 640px); display: flex; flex-direction: column;
       font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
       color: #f2f2f2; background: rgba(24,24,24,.96); border: 1px solid #3a3a3a;
@@ -365,6 +369,19 @@
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #2c2c2c; }
   `;
+
+  // Signed-in users get the track page, with its Edit Track sidebar, inside an
+  // iframe of SoundCloud's own. Returns that frame while it is on show.
+  function pageFrame() {
+    const frame = document.querySelector('iframe.webiIframe, iframe#__WEBI_IFRAME_PRELOADED__');
+    if (!frame || frame.classList.contains('sc-hidden') || !frame.offsetHeight) return null;
+    const doc = frame.contentDocument;
+    return doc?.readyState === 'complete' && doc.querySelector('main') ? frame : null;
+  }
+
+  // The panel can live in either document, and the clipboard belongs to the
+  // one that was clicked.
+  const copyText = (text, from) => (from.ownerDocument.defaultView ?? window).navigator.clipboard.writeText(text);
 
   const ui = (() => {
     let host, root, els;
@@ -444,6 +461,7 @@
       grip.addEventListener('pointerdown', (down) => {
         if (down.button !== 0) return;
         down.preventDefault();
+        const view = row.ownerDocument.defaultView;
         row.classList.add('dragging');
         let moved = false;
         const onMove = (e) => {
@@ -458,17 +476,17 @@
           }
         };
         const onUp = () => {
-          window.removeEventListener('pointermove', onMove, true);
-          window.removeEventListener('pointerup', onUp, true);
-          window.removeEventListener('pointercancel', onUp, true);
+          view.removeEventListener('pointermove', onMove, true);
+          view.removeEventListener('pointerup', onUp, true);
+          view.removeEventListener('pointercancel', onUp, true);
           row.classList.remove('dragging');
           if (moved) onDrop();
         };
         // Listen on the window: moving the row in the DOM mid-drag would drop
         // a pointer capture held by its grip.
-        window.addEventListener('pointermove', onMove, true);
-        window.addEventListener('pointerup', onUp, true);
-        window.addEventListener('pointercancel', onUp, true);
+        view.addEventListener('pointermove', onMove, true);
+        view.addEventListener('pointerup', onUp, true);
+        view.addEventListener('pointercancel', onUp, true);
       });
     }
 
@@ -480,7 +498,10 @@
     };
 
     function mount() {
-      if (host?.isConnected) return;
+      if (host) {
+        settle();
+        return;
+      }
       host = document.createElement('tracklister-panel');
       root = host.attachShadow({ mode: 'closed' });
       root.append(el('style', null, STYLE));
@@ -519,7 +540,30 @@
         if (on) renderSettings();
       });
       els = { panel, dot, status, fill, body, actions, settings };
-      document.documentElement.append(host);
+      settle();
+    }
+
+    // Keeps the panel in the same document as the track page. Layers only
+    // stack within one document, so this is what lets SoundCloud's sidebars
+    // slide over the panel while it stays above the page.
+    function settle() {
+      if (!host) return;
+      const frame = pageFrame();
+      const home = frame?.contentDocument ?? document;
+      if (host.ownerDocument !== home || !host.isConnected) {
+        const scroll = els.body.scrollTop;
+        home.documentElement.append(host);
+        els.body.scrollTop = scroll;
+      }
+      let bottom = 64;
+      if (frame) {
+        // The frame may reach below the player bar or stop right above it.
+        const player = document.querySelector('.playControls');
+        const shown = player?.offsetHeight && getComputedStyle(player).visibility !== 'hidden';
+        const limit = shown ? Math.min(innerHeight, player.getBoundingClientRect().top) : innerHeight;
+        bottom = 16 + Math.max(0, frame.getBoundingClientRect().bottom - limit);
+      }
+      els.panel.style.setProperty('--panel-bottom', `${Math.round(bottom)}px`);
     }
 
     function unmount() {
@@ -690,13 +734,7 @@
 
     const expandStatus = (on) => els?.status.classList.toggle('wrap', on);
 
-    // Step aside while SoundCloud shows a dialog (track editor, sign-in…),
-    // so the panel never sits on top of the dialog's own buttons.
-    const setHidden = (on) => {
-      if (host) host.style.display = on ? 'none' : '';
-    };
-
-    return { setHidden, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
+    return { settle, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
   })();
 
   // ------------------------------------------------------------------ seek
@@ -908,7 +946,7 @@
         label: 'Copy tracklist',
         primary: true,
         onClick: async (btn) => {
-          await navigator.clipboard.writeText(toText(entries));
+          await copyText(toText(entries), btn);
           btn.textContent = 'Copied';
           setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
         },
@@ -1073,7 +1111,7 @@
           {
             label: 'Copy tracklist',
             onClick: async (btn) => {
-              await navigator.clipboard.writeText(toText(entries));
+              await copyText(toText(entries), btn);
               btn.textContent = 'Copied';
               setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
             },
@@ -1192,22 +1230,9 @@
     setInterval(tick, 700);
   });
 
-  const dialogOpen = () =>
-    [
-      ...document.querySelectorAll(
-        // Generic dialogs, plus SoundCloud's track/playlist editor, which is
-        // an in-page form rather than a modal.
-        '.modal, [role="dialog"], dialog[open], .audibleEditForm, .soundEditTabs, .playlistEditTabs'
-      ),
-    ].some((m) => {
-      if (!m.offsetWidth || !m.offsetHeight) return false;
-      const cs = getComputedStyle(m);
-      return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.1;
-    });
-
   // Follow SoundCloud's player: highlight the song playing right now.
+  setInterval(() => ui.settle(), 300);
   setInterval(() => {
-    ui.setHidden(dialogOpen());
     const track = current?.track;
     ui.highlight(track && isLoadedInPlayer(track) ? playerPosition() : null);
   }, 500);
