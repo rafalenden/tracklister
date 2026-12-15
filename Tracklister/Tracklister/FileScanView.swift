@@ -249,7 +249,9 @@ private struct TrackRow: View {
             AsyncImage(url: track.artworkURL) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
+                // Also what stays when a song has no cover.
                 Rectangle().fill(.quaternary)
+                    .overlay { Image(systemName: "music.note").foregroundStyle(.secondary) }
             }
             .frame(width: 36, height: 36)
             .clipShape(RoundedRectangle(cornerRadius: 4))

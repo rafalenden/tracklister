@@ -230,6 +230,8 @@ nonisolated enum FileScanner {
                 entries[index].track.hits += 1
                 entries[index].track.last = sample.time
                 entries[index].samples.append(sample)
+                // Samples can name different releases, not all with a cover.
+                entries[index].track.artworkURL = entries[index].track.artworkURL ?? sample.artworkURL
             } else {
                 // Shazam reports where in the song the slice sits, which lets
                 // the start be back-dated to before the first slice that caught it.

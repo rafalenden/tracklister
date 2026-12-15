@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { fixtures, loadContent } from './load.mjs';
+import { fixtures, loadContent, response } from './load.mjs';
 
 const api = await loadContent();
 const toSamples = (list) => list.map(({ time, weak, rate, extra, checked, ...match }) => ({ time, match, weak, rate, extra, checked }));
@@ -75,5 +75,32 @@ describe('tracklist in the description', () => {
   test('a line written the wrong way round follows the upload', () => {
     assert.deepEqual(api.namesFor({ artist: 'Aliens', title: 'Jook & Boofy' }, 'Jook & Boofy - Aliens (Out now)'), { artist: 'Jook & Boofy', title: 'Aliens' });
     assert.deepEqual(api.namesFor({ artist: 'djit', title: 'natfo' }, 'PREMIERE : Dijit - Natfo'), { artist: 'djit', title: 'natfo' });
+  });
+});
+
+test('a song takes its cover from any of its samples', () => {
+  const at = (time, artworkURL) => ({ time, match: { artist: 'A', title: 'One', matchOffset: time, artworkURL } });
+  assert.equal(api.buildTracklist([at(10), at(40, 'https://img/one.jpg')])[0].match.artworkURL, 'https://img/one.jpg');
+});
+
+describe('cover search', () => {
+  const search = async (song, results, status = 200) => {
+    const { findCover } = await loadContent({
+      fetch: async () => response({ results: results.map(([artistName, trackName, artworkUrl100]) => ({ artistName, trackName, artworkUrl100 })) }, status),
+    });
+    return findCover(song);
+  };
+  test('accepts the same song with the artist written differently', async () => {
+    assert.equal(await search({ artist: 'Rhodes Kids', title: 'Winter Wonderland' }, [['The Rhodes Kids', 'Winter Wonderland', 'a']]), 'a');
+  });
+  test('rejects other songs and other artists', async () => {
+    assert.equal(await search({ artist: 'Leroy Holmes', title: 'Good King Wenceslas' }, [['Ben Heppner', 'Good King Wenceslas', 'a']]), null);
+    assert.equal(await search({ artist: 'A', title: 'One' }, [['A', 'One More Time', 'a']]), null);
+  });
+  test('prefers the exact version', async () => {
+    assert.equal(await search({ artist: 'A', title: 'One (B Remix)' }, [['A', 'One', 'a'], ['A', 'One (B Remix)', 'b']]), 'b');
+  });
+  test('tells a refusal from an empty answer', async () => {
+    await assert.rejects(search({ artist: 'A', title: 'One' }, [], 403));
   });
 });

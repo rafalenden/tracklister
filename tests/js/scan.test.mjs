@@ -13,7 +13,7 @@ const PLAYLIST = Array.from({ length: 120 }, (_, i) => `#EXTINF:10,\n${i}.mp3`).
 const song = (artist = 'A', title = 'One') => ({ ok: true, match: { artist, title, matchOffset: 0 } });
 
 // Loads the script with its panel replaced by a recorder and scans `track`.
-async function setup({ identify = async () => song(), stored = {}, uploads = [], set = track } = {}) {
+async function setup({ identify = async () => song(), stored = {}, uploads = [], set = track, covers = async () => [] } = {}) {
   const storage = fakeStorage(stored);
   const sent = [];
   let resolved = 0;
@@ -24,6 +24,7 @@ async function setup({ identify = async () => song(), stored = {}, uploads = [],
       return identify(msg, sent.length);
     },
     fetch: async (url) => {
+      if (String(url).startsWith('https://itunes.')) return response({ results: await covers(url) });
       if (String(url).includes('/search/tracks')) return response({ collection: uploads });
       if (String(url).includes('/media/song')) return response({ url: 'https://cdn.sndcdn.com/song/p.m3u8' });
       if (String(url).startsWith('https://api-v2.')) return response({ url: `https://cdn.sndcdn.com/${++resolved}/p.m3u8` });
@@ -60,6 +61,36 @@ describe('scanning', () => {
     assert.equal(s.sent.length, 0);
     assert.equal(s.panel.entries.length, 1);
     assert.equal(s.panel.status, '1 tracks (saved)');
+  });
+
+  describe('covers Shazam does not have', () => {
+    const found = { artistName: 'A', trackName: 'One', artworkUrl100: 'https://img/one.jpg' };
+    const saved = () => ({
+      [KEY]: { v: 4, complete: true, samples: [10, 40].map((time) => ({ time, match: { ...song().match, matchOffset: time } })) },
+    });
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+
+    test('are looked up once, shown and saved', async () => {
+      let asked = 0;
+      const s = await setup({ stored: saved(), covers: async () => (asked++, [found]) });
+      await s.api.scan(track);
+      await settle();
+      assert.equal(asked, 1);
+      assert.equal(s.panel.entries[0].match.artworkURL, found.artworkUrl100);
+      assert.equal(s.storage.data[KEY].complete, true);
+      assert.ok(s.storage.data[KEY].samples.every((x) => x.match.artworkURL === found.artworkUrl100));
+      await s.api.scan(track);
+      await settle();
+      assert.equal(asked, 1);
+    });
+
+    test('do not matter when the search fails', async () => {
+      const s = await setup({ stored: saved(), covers: async () => Promise.reject(new Error('offline')) });
+      await s.api.scan(track);
+      await settle();
+      assert.equal(s.panel.entries.length, 1);
+      assert.equal(s.panel.status, '1 tracks (saved)');
+    });
   });
 
   test('an unfinished scan only identifies what is missing', async () => {
