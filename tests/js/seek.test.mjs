@@ -7,11 +7,16 @@ const track = { permalink_url: `${ORIGIN}/user/set`, duration: 3600 * 1000 };
 const clockText = (s) => `Current time: ${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 // A pretend SoundCloud player. `direct` is whether page.js can reach the audio
-// element; `lag` is how many seconds short the progress bar lands.
-async function player({ href = '/user/set', playing = true, direct = true, lag = 0, length = 3600 } = {}) {
-  const state = { pos: 100, playing, href, scrubs: 0, presses: 0 };
+// element; `lag` is how many seconds short the progress bar lands; `drawn` is
+// whether the page already shows its play button; `blocked` is the browser
+// refusing to start audio; `frame` is the address of the iframe that holds the
+// track page for signed-in users.
+async function player({ href = '/user/set', playing = true, direct = true, lag = 0, length = 3600, drawn = true, blocked = false, frame = null } = {}) {
+  const state = { pos: 100, playing, href, scrubs: 0, presses: 0, drawn, blocked };
   const listeners = new Set();
   const button = (onClick) => ({
+    classList: { contains: (name) => name === 'sc-button-pause' && state.playing && state.href === '/user/set' },
+    getAttribute: () => null,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }),
     dispatchEvent: (e) => {
       if (e.type === 'click') {
@@ -20,6 +25,16 @@ async function player({ href = '/user/set', playing = true, direct = true, lag =
       }
     },
   });
+  const pagePlay = () => button(() => Object.assign(state, { href: '/user/set', playing: !state.blocked, pos: 0 }));
+  // The framed page: the play button comes right before the heading, and the
+  // play buttons of other tracks come after it.
+  const framePage = () => {
+    const at = (order, node) => ({ ...node, order, compareDocumentPosition: (o) => (o.order > order ? 4 : 2) });
+    const main = at(1, { ...pagePlay(), disabled: !state.drawn });
+    const other = at(3, { ...button(() => (state.href = '/other/song')), disabled: false });
+    const heading = at(2, { getBoundingClientRect: () => ({ width: 10 }), parentElement: { querySelectorAll: () => [other, main] } });
+    return { location: new URL(frame, ORIGIN), querySelectorAll: () => [heading] };
+  };
   const bar = {
     getBoundingClientRect: () => ({ left: 50, top: 0, width: 1000, height: 4 }),
     dispatchEvent: (e) => {
@@ -36,9 +51,9 @@ async function player({ href = '/user/set', playing = true, direct = true, lag =
     },
     '.playbackTimeline__duration': () => ({ textContent: clockText(length) }),
     '.playControls__play.playing': () => (state.playing ? {} : null),
-    '.playControls__play': () => button(() => (state.playing = !state.playing)),
+    '.playControls__play': () => button(() => (state.playing = !state.playing && !state.blocked)),
     '.fullHero .sc-button-play, .l-listen-hero .sc-button-play': () =>
-      button(() => Object.assign(state, { href: '/user/set', playing: true, pos: 0 })),
+      state.drawn && !frame ? pagePlay() : null,
     '.playbackSoundBadge__titleLink': () => (state.href ? { getAttribute: () => state.href } : null),
   };
   const window = {
@@ -52,7 +67,7 @@ async function player({ href = '/user/set', playing = true, direct = true, lag =
   const api = await loadContent({
     window,
     location: new URL(`${ORIGIN}/user/set`),
-    document: { cookie: '', querySelector: (s) => elements[s]?.() ?? null, querySelectorAll: () => [] },
+    document: { cookie: '', querySelector: (s) => elements[s]?.() ?? null, querySelectorAll: (s) => (frame && s.startsWith('iframe.webiIframe') ? [{ contentDocument: framePage() }] : []) },
     // Start-up would otherwise load the page it finds itself on.
     fetch: async () => ({ ok: false, status: 500 }),
   });
@@ -88,6 +103,50 @@ describe('jumping to a song', () => {
     const { api, state } = await player({ href: '/other/song', length: 3600 - 100 });
     assert.equal(await api.seekTo(1800, track), true);
     assert.equal(state.href, '/user/set');
+  });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+  test('a jump made before the page has its play button still happens', async () => {
+    const { api, state } = await player({ href: null, playing: false, drawn: false });
+    const jump = api.seekTo(1800, track);
+    await pause();
+    assert.equal(state.presses, 0);
+    state.drawn = true;
+    assert.equal(await jump, true);
+    assert.equal(state.presses, 1);
+    assert.ok(state.pos >= 1800 && state.pos < 1805, `landed on ${state.pos}`);
+  });
+  test('a jump waits for play to be pressed when the browser blocks the audio', async () => {
+    const { api, state } = await player({ href: null, playing: false, blocked: true });
+    const jump = api.seekTo(1800, track);
+    await pause();
+    assert.ok(state.pos < 1800);
+    Object.assign(state, { blocked: false, playing: true });
+    assert.equal(await jump, true);
+    assert.ok(state.pos >= 1800 && state.pos < 1805, `landed on ${state.pos}`);
+  });
+  test('signed-in users’ play button is found inside SoundCloud’s frame', async () => {
+    const { api, state } = await player({ href: null, playing: false, drawn: false, frame: '/n/user/set?theme=dark' });
+    const jump = api.seekTo(1800, track);
+    await pause();
+    assert.equal(state.presses, 0);
+    state.drawn = true;
+    assert.equal(await jump, true);
+    assert.equal(state.href, '/user/set');
+    assert.equal(state.presses, 1);
+    assert.ok(state.pos >= 1800 && state.pos < 1805, `landed on ${state.pos}`);
+  });
+  test('a frame still showing another track is left alone', async () => {
+    const { api } = await player({ href: null, playing: false, frame: '/n/user/previous' });
+    assert.equal(api.heroButton(), null);
+  });
+  test('a newer jump replaces one that is still waiting', async () => {
+    const { api, state } = await player({ href: null, playing: false, drawn: false });
+    const older = api.seekTo(600, track);
+    const newer = api.seekTo(1800, track);
+    state.drawn = true;
+    assert.deepEqual(await Promise.all([older, newer]), [false, true]);
+    assert.equal(state.presses, 1);
+    assert.ok(state.pos >= 1800 && state.pos < 1805, `landed on ${state.pos}`);
   });
 });
 

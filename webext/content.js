@@ -608,7 +608,7 @@
     function createRow(e) {
       const row = el('div', 'row');
       const time = el('button', 'time');
-      time.addEventListener('click', () => seekHandler(Number(row.dataset.start), time));
+      time.addEventListener('click', () => seekHandler(Number(row.dataset.start)));
       // The artwork opens the first enabled service.
       const artLink = el('a', 'artlink');
       artLink.target = '_blank';
@@ -624,7 +624,7 @@
       const names = el('div', 'names');
       names.setAttribute('role', 'button');
       names.append(el('span', 'song', e.match.title || 'Unknown title'), el('span', 'artist', e.match.artist || ''));
-      names.addEventListener('click', () => seekHandler(Number(row.dataset.start), time));
+      names.addEventListener('click', () => seekHandler(Number(row.dataset.start)));
       meta.append(names);
       const links = el('div', 'links');
       const renderLinks = () => {
@@ -683,7 +683,7 @@
           rows.set(id, item);
         }
         const label = fmtTime(e.start);
-        if (item.time.textContent !== label && !item.time.dataset.busy) item.time.textContent = label;
+        if (item.time.textContent !== label) item.time.textContent = label;
         item.row.dataset.start = String(e.start);
         item.row.classList.toggle('weak', e.hits <= 1);
         wanted.push([id, item.row]);
@@ -801,7 +801,7 @@
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: window,
+      view: target.ownerDocument?.defaultView ?? window,
       button: 0,
       clientX: r.left + r.width / 2,
       clientY: r.top + r.height / 2,
@@ -846,7 +846,40 @@
     return pos;
   };
 
+  // Signed-in users get the track page inside an iframe of SoundCloud's own, at
+  // /n/<user>/<track>. Its class names are generated, so the big play button is
+  // told by its place: it comes right before the page's main heading. It stays
+  // disabled until the track has loaded.
+  function framedHeroButton() {
+    const visible = (node) => node.getBoundingClientRect().width > 0;
+    for (const frame of document.querySelectorAll('iframe.webiIframe:not(.sc-hidden)')) {
+      const doc = frame.contentDocument;
+      const path = doc?.location?.pathname ?? '';
+      // While navigating, the frame can still hold the previous track's page.
+      if (!path.startsWith('/n/') || !samePath(path.slice(2), location.href)) continue;
+      const heading = [...doc.querySelectorAll('main h1')].find(visible);
+      for (let box = heading?.parentElement; box && box !== doc.body; box = box.parentElement) {
+        const before = (node) => node.compareDocumentPosition(heading) & 4; // DOCUMENT_POSITION_FOLLOWING
+        const button = [...box.querySelectorAll('button')].find((b) => visible(b) && before(b));
+        if (button) return button.disabled ? null : button;
+      }
+    }
+    return null;
+  }
+  // The page's own big play button, or null while there is none to press.
+  const heroButton = () =>
+    framedHeroButton() ?? document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play');
+  const showsPause = (button) =>
+    button.classList.contains('sc-button-pause') || /pause/i.test(button.getAttribute('aria-label') ?? '');
+  const START_LIMIT = 30000; // ms a jump waits for the track to start playing
+  let seekCount = 0;
+
   async function seekTo(sec, track) {
+    // Only the newest jump counts, and only while its page is still open: an
+    // older one that is still waiting must not move the player afterwards.
+    const seq = ++seekCount;
+    const page = location.pathname;
+    const stale = () => seq !== seekCount || page !== location.pathname;
     // Whole seconds: that is what the list shows and what the player's clock
     // can confirm. (Start times are stored with fractions.)
     sec = Math.floor(sec);
@@ -860,20 +893,49 @@
     // ignores scrubbing until that track has started playing. So playback is
     // started first, right here in the user's click (browsers only allow
     // audio to start from one), and the jump follows once it is running.
-    if (!isLoadedInPlayer(track)) {
-      press(document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play'));
+    //
+    // Right after a page load SoundCloud may not have drawn its play button
+    // yet, or may ignore it, so the press is repeated until it takes. If the
+    // browser refuses to start the audio that late, the jump keeps waiting and
+    // happens as soon as play is pressed by hand.
+    const start = () => {
+      if (isLoadedInPlayer(track)) {
+        trace.push('started from the player');
+        return press(document.querySelector('.playControls__play'));
+      }
+      const hero = heroButton();
+      if (!hero || showsPause(hero)) return false;
       trace.push('started from the page');
-    } else if (!isPlaying()) {
-      press(document.querySelector('.playControls__play'));
-      trace.push('started from the player');
-    }
-    for (let i = 0; i < 60 && !(isLoadedInPlayer(track) && isPlaying() && timeline()); i++) await sleep(100);
-    // Wait for the clock to tick once: only then is the audio really loaded.
-    const started = playerPosition();
-    for (let i = 0; i < 30 && isPlaying() && playerPosition() === started; i++) await sleep(100);
-    if (!isLoadedInPlayer(track) || !timeline()) {
-      trace.push('track is not in the player');
-      return finish(false);
+      return press(hero);
+    };
+    const deadline = Date.now() + START_LIMIT;
+    let presses = 0;
+    let nextPress = 0;
+    let from = NaN; // clock reading when the track was first seen playing
+    let since = 0;
+    for (;;) {
+      if (stale()) return finish(false);
+      const now = Date.now();
+      if (isLoadedInPlayer(track) && isPlaying() && timeline()) {
+        // Wait for the clock to tick once: only then is the audio really loaded.
+        if (!since) {
+          since = now;
+          from = playerPosition();
+        } else if (playerPosition() !== from || now - since > 3000) {
+          break;
+        }
+      } else {
+        since = 0;
+        if (now > deadline) {
+          trace.push('track did not start');
+          return finish(false);
+        }
+        if (presses < 4 && now >= nextPress && start()) {
+          presses += 1;
+          nextPress = now + 2500;
+        }
+      }
+      await sleep(100);
     }
 
     const length = playerDuration() || track.duration / 1000;
@@ -889,14 +951,14 @@
     // First choice: set the audio position itself, which lands on the exact
     // second. The progress-bar gesture below is the fallback.
     let direct = false;
-    for (let attempt = 0; attempt < 3 && !onTarget(pos, sec); attempt++) {
+    for (let attempt = 0; attempt < 3 && !stale() && !onTarget(pos, sec); attempt++) {
       if (!(await pageSeek(sec, length))) break;
       direct = true;
       pos = await settle(sec, playerPosition());
       trace.push(`direct: →${pos}`);
     }
     if (!direct) trace.push('direct seek unavailable');
-    for (let attempt = 0; !direct && attempt < 4 && !onTarget(pos, sec); attempt++) {
+    for (let attempt = 0; !direct && attempt < 4 && !stale() && !onTarget(pos, sec); attempt++) {
       const before = playerPosition();
       if (!scrubTo(timeline(), aim / length)) {
         trace.push('bar has no size');
@@ -904,6 +966,7 @@
       }
       pos = await settle(sec, before);
       trace.push(`${Math.round(aim)}: ${before}→${pos}`);
+      if (stale()) break;
       if (!Number.isFinite(pos) || Math.abs(pos - before) <= 3) continue; // did not move yet; try again
       if (pos < sec) {
         if (!early || pos > early.pos) early = { aim, pos };
@@ -920,6 +983,7 @@
 
     // Whatever happened above, the song should be playing afterwards.
     for (let i = 0; i < 6 && !isPlaying(); i++) await sleep(150);
+    if (stale()) return finish(false);
     if (!isPlaying()) press(document.querySelector('.playControls__play'));
     return finish(Math.abs(pos - sec) <= 10);
   }
@@ -959,14 +1023,9 @@
     const id = ++runId;
     const alive = () => id === runId;
     const cacheKey = CFG.cachePrefix + track.id;
-    const onSeek = async (sec, button) => {
-      if (button?.dataset.busy) return;
-      if (button) button.dataset.busy = '1';
-      // Nothing is shown for a jump that did not land: seekTo already retried,
-      // and the next click tries again.
-      await seekTo(sec, track);
-      if (button) delete button.dataset.busy;
-    };
+    // Nothing is shown for a jump that did not land: seekTo already retried,
+    // and the next click (which replaces any jump still waiting) tries again.
+    const onSeek = (sec) => seekTo(sec, track);
 
     // Results are written to the cache while the scan runs, so a reload or a
     // later visit picks up where it stopped instead of starting over.
