@@ -68,6 +68,7 @@
             { "path": "../../webext/images", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/manifest.json", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/content.js", "target-membership": [ "Tracklister Extension/resources" ] },
+            { "path": "../../webext/page.js", "target-membership": [ "Tracklister Extension/resources" ] },
           ],
         },
         { "path": "SafariWebExtensionHandler.swift", "target-membership": [ "Tracklister Extension/compile-sources" ] },

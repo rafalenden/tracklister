@@ -735,6 +735,25 @@
     return !!href && length > 0 && Math.abs(length - track.duration / 1000) <= 1.5;
   };
 
+  // Asks page.js to put the player's audio element on an exact second.
+  // Resolves false if it is not there or does not hold this track.
+  function pageSeek(sec, duration) {
+    return new Promise((resolve) => {
+      const id = Math.random().toString(36).slice(2);
+      const done = (ok) => {
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const onMessage = (e) => {
+        if (e.source === window && e.data?.tracklister === 'seeked' && e.data.id === id) done(!!e.data.ok);
+      };
+      window.addEventListener('message', onMessage);
+      const timer = setTimeout(() => done(false), 500);
+      window.postMessage({ tracklister: 'seek', id, time: sec, duration }, location.origin);
+    });
+  }
+
   // SoundCloud's play buttons ignore a bare click(): they only react to a
   // whole mouse press (down, up, click) at a point on the button.
   function press(target) {
@@ -825,6 +844,15 @@
     let aim = first;
     let pos = NaN;
     let early = null; // closest landing before the start: { aim, pos }
+
+    // First choice: set the audio position itself, which lands on the exact
+    // second. The progress-bar gesture below is the fallback.
+    if (await pageSeek(sec, length)) {
+      pos = await settle(sec, playerPosition());
+      trace.push(`direct: →${pos}`);
+    } else {
+      trace.push('direct seek unavailable');
+    }
     for (let attempt = 0; attempt < 4 && !onTarget(pos, sec); attempt++) {
       const before = playerPosition();
       if (!scrubTo(timeline(), aim / length)) {
