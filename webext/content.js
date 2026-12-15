@@ -1,0 +1,989 @@
+// Tracklister content script.
+// On a SoundCloud track page it locates the track's HLS stream, picks short
+// slices spread across the whole set, and asks the native app extension to
+// identify each slice with ShazamKit. Nothing is played.
+(() => {
+  'use strict';
+
+  const ext = globalThis.browser ?? globalThis.chrome;
+
+  const CFG = {
+    step: 30, // seconds between samples
+    window: 12, // seconds of audio per sample (Shazam's maximum query length)
+    autoMinDuration: 10 * 60, // auto-scan tracks at least this long
+    concurrency: 3,
+    cachePrefix: 'tl1:',
+  };
+
+  // First path segments that are never a user profile.
+  const RESERVED = new Set([
+    'you', 'discover', 'stream', 'search', 'upload', 'settings', 'messages',
+    'notifications', 'charts', 'people', 'pages', 'jobs', 'imprint', 'feed',
+    'library', 'mobile', 'pro', 'tags', 'stations', 'logout', 'signin',
+    'connect', 'creators', 'getstarted', 'premium', 'go', 'checkout', 'home',
+    'terms-of-use', 'community-guidelines', 'press', 'directory', 'popular',
+  ]);
+  const PROFILE_TABS = new Set([
+    'sets', 'tracks', 'albums', 'reposts', 'likes', 'followers', 'following',
+    'popular-tracks', 'comments', 'toptracks', 'stats', 'recommended',
+  ]);
+
+  let runId = 0;
+  let current = null; // { track, state }
+
+  // ---------------------------------------------------------------- helpers
+
+  const fmtTime = (sec) => {
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = String(sec % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+  };
+
+  const looksLikeTrackPath = (pathname) => {
+    const parts = pathname.split('/').filter(Boolean);
+    if (parts.length < 2 || parts.length > 3) return false;
+    if (RESERVED.has(parts[0]) || PROFILE_TABS.has(parts[1])) return false;
+    return parts.length === 2 || parts[2].startsWith('s-');
+  };
+
+  const getCookie = (name) => {
+    const hit = document.cookie.split('; ').find((c) => c.startsWith(name + '='));
+    return hit ? decodeURIComponent(hit.slice(name.length + 1)) : null;
+  };
+
+  // ------------------------------------------------------- SoundCloud access
+
+  async function loadHydration(url) {
+    const res = await fetch(url, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Could not load the track page (HTTP ${res.status})`);
+    const html = await res.text();
+    const m = html.match(/window\.__sc_hydration\s*=\s*(\[[\s\S]*?\]);\s*<\/script>/);
+    if (!m) return [];
+    try {
+      return JSON.parse(m[1]);
+    } catch {
+      return [];
+    }
+  }
+
+  function clientIdFromPage(hydration) {
+    const fromHydration = hydration.find((h) => h.hydratable === 'apiClient')?.data?.id;
+    if (fromHydration) return fromHydration;
+    // Fall back to the id the page itself is already using for its API calls.
+    for (const e of performance.getEntriesByType('resource')) {
+      if (!e.name.includes('api-v2.soundcloud.com')) continue;
+      const id = new URL(e.name).searchParams.get('client_id');
+      if (id) return id;
+    }
+    return null;
+  }
+
+  // Note 'audio/mpegurl' (the adaptive abr_sq preset) is not MP3.
+  const isMp3 = (mime) => /^audio\/mpeg\s*(;|$)/.test(mime ?? '');
+
+  function pickTranscoding(track) {
+    const list = (track.media?.transcodings ?? []).filter((t) => t.format?.protocol === 'hls');
+    const rank = (t) => {
+      const mime = t.format?.mime_type ?? '';
+      if (isMp3(mime)) return 0;
+      if (mime.startsWith('audio/mp4')) return 1;
+      return 9; // Opus in Ogg etc. cannot be decoded natively
+    };
+    const usable = list.filter((t) => rank(t) < 9).sort((a, b) => rank(a) - rank(b));
+    return usable[0] ?? null;
+  }
+
+  function parsePlaylist(text, baseUrl) {
+    const lines = text.split(/\r?\n/).map((l) => l.trim());
+    let init = null;
+    let encrypted = false;
+    let variant = null;
+    const segments = [];
+    let dur = null;
+    let start = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.startsWith('#EXT-X-STREAM-INF')) {
+        variant = new URL(lines[i + 1], baseUrl).href;
+        break;
+      } else if (l.startsWith('#EXT-X-MAP')) {
+        const uri = l.match(/URI="([^"]+)"/)?.[1];
+        if (uri) init = new URL(uri, baseUrl).href;
+      } else if (l.startsWith('#EXT-X-KEY') && !/METHOD=NONE/.test(l)) {
+        encrypted = true;
+      } else if (l.startsWith('#EXTINF:')) {
+        dur = parseFloat(l.slice(8));
+      } else if (l && !l.startsWith('#') && dur != null) {
+        segments.push({ url: new URL(l, baseUrl).href, start, duration: dur });
+        start += dur;
+        dur = null;
+      }
+    }
+    return { variant, init, encrypted, segments, duration: start };
+  }
+
+  async function resolvePlaylist(track, clientId) {
+    const tr = pickTranscoding(track);
+    if (!tr) throw new Error('This track has no stream that can be analysed (only DRM-protected or Opus streams).');
+    const u = new URL(tr.url);
+    u.searchParams.set('client_id', clientId);
+    if (track.track_authorization) u.searchParams.set('track_authorization', track.track_authorization);
+    const headers = {};
+    const token = getCookie('oauth_token');
+    if (token) headers.Authorization = `OAuth ${token}`;
+    const res = await fetch(u, { headers });
+    if (!res.ok) throw new Error(`SoundCloud refused the stream request (HTTP ${res.status})`);
+    let playlistUrl = (await res.json()).url;
+    for (let hop = 0; hop < 2; hop++) {
+      const pres = await fetch(playlistUrl);
+      if (!pres.ok) throw new Error(`Could not load the stream playlist (HTTP ${pres.status})`);
+      const pl = parsePlaylist(await pres.text(), playlistUrl);
+      if (pl.variant) {
+        playlistUrl = pl.variant;
+        continue;
+      }
+      if (pl.encrypted) throw new Error('This stream is encrypted and cannot be analysed.');
+      if (!pl.segments.length) throw new Error('The stream playlist is empty.');
+      pl.ext = isMp3(tr.format.mime_type) ? 'mp3' : 'mp4';
+      pl.snipped = !!tr.snipped;
+      return pl;
+    }
+    throw new Error('Unexpected stream playlist layout.');
+  }
+
+  // ----------------------------------------------------------- sample plan
+
+  // One sample per `step` seconds, snapped to a segment boundary so no audio
+  // has to be downloaded just to be skipped.
+  function planSamples(pl) {
+    const idxs = [];
+    let next = Math.min(10, pl.duration / 2);
+    pl.segments.forEach((seg, i) => {
+      if (seg.start + seg.duration > next && seg.start + CFG.window / 2 < pl.duration) {
+        idxs.push(i);
+        next = Math.max(next + CFG.step, seg.start + CFG.step);
+      }
+    });
+    // Coarse-to-fine order: the whole set gets an outline first, then detail.
+    const order = [];
+    for (const [mod, rem] of [[4, 0], [4, 2], [2, 1]]) {
+      idxs.forEach((segIdx, k) => {
+        if (k % mod === rem) order.push(segIdx);
+      });
+    }
+    return order;
+  }
+
+  function sliceFor(pl, segIdx) {
+    const urls = [];
+    let covered = 0;
+    for (let i = segIdx; i < pl.segments.length && covered < CFG.window && urls.length < 12; i++) {
+      urls.push(pl.segments[i].url);
+      covered += pl.segments[i].duration;
+    }
+    return { time: pl.segments[segIdx].start, segments: urls };
+  }
+
+  // ------------------------------------------------------------- tracklist
+
+  // Shazam returns a different id for each release of the same recording, so
+  // songs are told apart by artist and title instead.
+  const keyOf = (m) =>
+    `${m.artist ?? ''}|${m.title ?? ''}`.toLowerCase().replace(/\s+/g, ' ').trim() || String(m.shazamID ?? '');
+
+  function buildTracklist(samples) {
+    const sorted = [...samples].sort((a, b) => a.time - b.time);
+    const entries = [];
+    let lastHitEnd = 0;
+    for (const s of sorted) {
+      if (!s.match) continue;
+      const key = keyOf(s.match);
+      // Tolerate a couple of foreign hits in between (transitions, misfires).
+      const recent = entries.slice(-3).find((e) => e.key === key);
+      if (recent) {
+        recent.hits += 1;
+        recent.last = s.time;
+      } else {
+        // Shazam reports where in the song the slice sits, which lets us
+        // back-date the start to before the first sample that caught it.
+        const offset = Number.isFinite(s.match.matchOffset) ? s.match.matchOffset : 0;
+        const start = Math.min(s.time, Math.max(lastHitEnd, s.time - Math.max(0, offset)));
+        entries.push({ key, match: s.match, start, first: s.time, last: s.time, hits: 1 });
+      }
+      lastHitEnd = s.time;
+    }
+    // A one-off hit in the middle of a song that was heard both before and
+    // after it is almost always a wrong guess, so leave it out.
+    return entries.filter(
+      (e) => e.hits > 1 || !entries.some((o) => o.hits > 1 && o.first < e.first && o.last > e.first)
+    );
+  }
+
+  // -------------------------------------------------------------------- UI
+
+  // Brand glyphs from Simple Icons (CC0), 24x24 path data.
+  const ICONS = {
+      "Apple Music": "M23.994 6.124a9.23 9.23 0 00-.24-2.19c-.317-1.31-1.062-2.31-2.18-3.043a5.022 5.022 0 00-1.877-.726 10.496 10.496 0 00-1.564-.15c-.04-.003-.083-.01-.124-.013H5.986c-.152.01-.303.017-.455.026-.747.043-1.49.123-2.193.4-1.336.53-2.3 1.452-2.865 2.78-.192.448-.292.925-.363 1.408-.056.392-.088.785-.1 1.18 0 .032-.007.062-.01.093v12.223c.01.14.017.283.027.424.05.815.154 1.624.497 2.373.65 1.42 1.738 2.353 3.234 2.801.42.127.856.187 1.293.228.555.053 1.11.06 1.667.06h11.03a12.5 12.5 0 001.57-.1c.822-.106 1.596-.35 2.295-.81a5.046 5.046 0 001.88-2.207c.186-.42.293-.87.37-1.324.113-.675.138-1.358.137-2.04-.002-3.8 0-7.595-.003-11.393zm-6.423 3.99v5.712c0 .417-.058.827-.244 1.206-.29.59-.76.962-1.388 1.14-.35.1-.706.157-1.07.173-.95.045-1.773-.6-1.943-1.536a1.88 1.88 0 011.038-2.022c.323-.16.67-.25 1.018-.324.378-.082.758-.153 1.134-.24.274-.063.457-.23.51-.516a.904.904 0 00.02-.193c0-1.815 0-3.63-.002-5.443a.725.725 0 00-.026-.185c-.04-.15-.15-.243-.304-.234-.16.01-.318.035-.475.066-.76.15-1.52.303-2.28.456l-2.325.47-1.374.278c-.016.003-.032.01-.048.013-.277.077-.377.203-.39.49-.002.042 0 .086 0 .13-.002 2.602 0 5.204-.003 7.805 0 .42-.047.836-.215 1.227-.278.64-.77 1.04-1.434 1.233-.35.1-.71.16-1.075.172-.96.036-1.755-.6-1.92-1.544-.14-.812.23-1.685 1.154-2.075.357-.15.73-.232 1.108-.31.287-.06.575-.116.86-.177.383-.083.583-.323.6-.714v-.15c0-2.96 0-5.922.002-8.882 0-.123.013-.25.042-.37.07-.285.273-.448.546-.518.255-.066.515-.112.774-.165.733-.15 1.466-.296 2.2-.444l2.27-.46c.67-.134 1.34-.27 2.01-.403.22-.043.442-.088.663-.106.31-.025.523.17.554.482.008.073.012.148.012.223.002 1.91.002 3.822 0 5.732z",
+      "Shazam": "M12 0C5.373 0-.001 5.371-.001 12c0 6.625 5.374 12 12.001 12s12-5.375 12-12c0-6.629-5.373-12-12-12M9.872 16.736c-1.287 0-2.573-.426-3.561-1.281-1.214-1.049-1.934-2.479-2.029-4.024-.09-1.499.42-2.944 1.436-4.067C6.86 6.101 8.907 4.139 8.993 4.055c.555-.532 1.435-.511 1.966.045.53.557.512 1.439-.044 1.971-.021.02-2.061 1.976-3.137 3.164-.508.564-.764 1.283-.719 2.027.049.789.428 1.529 1.07 2.086.844.73 2.51.891 3.553-.043.619-.559 1.372-1.377 1.38-1.386.52-.567 1.4-.603 1.965-.081.565.52.603 1.402.083 1.969-.035.035-.852.924-1.572 1.572-1.005.902-2.336 1.357-3.666 1.357m8.41-.099c-1.143 1.262-3.189 3.225-3.276 3.309-.27.256-.615.385-.96.385-.368 0-.732-.145-1.006-.43-.531-.559-.512-1.439.044-1.971.021-.02 2.063-1.977 3.137-3.166.508-.563.764-1.283.719-2.027-.048-.789-.428-1.529-1.07-2.084-.844-.73-2.51-.893-3.552.044-.621.556-1.373 1.376-1.38 1.384-.521.566-1.399.604-1.966.084-.564-.521-.604-1.404-.082-1.971.034-.037.85-.926 1.571-1.573 1.979-1.778 5.221-1.813 7.227-.077 1.214 1.051 1.935 2.48 2.028 4.025.092 1.497-.419 2.945-1.434 4.068",
+      "Spotify": "M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z",
+      "YouTube": "M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z",
+      "Bandcamp": "M0 18.75l7.437-13.5H24l-7.438 13.5H0z",
+      "Beatport": "M21.429 17.055a7.114 7.114 0 0 1-.794 3.246 6.917 6.917 0 0 1-2.181 2.492 6.698 6.698 0 0 1-3.063 1.163 6.653 6.653 0 0 1-3.239-.434 6.796 6.796 0 0 1-2.668-1.932 7.03 7.03 0 0 1-1.481-2.983 7.124 7.124 0 0 1 .049-3.345 7.015 7.015 0 0 1 1.566-2.937l-4.626 4.73-2.421-2.479 5.201-5.265a3.791 3.791 0 0 0 1.066-2.675V0h3.41v6.613a7.172 7.172 0 0 1-.519 2.794 7.02 7.02 0 0 1-1.559 2.353l-.153.156a6.768 6.768 0 0 1 3.49-1.725 6.687 6.687 0 0 1 3.845.5 6.873 6.873 0 0 1 2.959 2.564 7.118 7.118 0 0 1 1.118 3.8Zm-3.089 0a3.89 3.89 0 0 0-.611-2.133 3.752 3.752 0 0 0-1.666-1.424 3.65 3.65 0 0 0-2.158-.233 3.704 3.704 0 0 0-1.92 1.037 3.852 3.852 0 0 0-1.031 1.955 3.908 3.908 0 0 0 .205 2.213c.282.7.76 1.299 1.374 1.721a3.672 3.672 0 0 0 2.076.647 3.637 3.637 0 0 0 2.635-1.096c.347-.351.622-.77.81-1.231.188-.461.285-.956.286-1.456Z",
+      "SoundCloud": "M23.999 14.165c-.052 1.796-1.612 3.169-3.4 3.169h-8.18a.68.68 0 0 1-.675-.683V7.862a.747.747 0 0 1 .452-.724s.75-.513 2.333-.513a5.364 5.364 0 0 1 2.763.755 5.433 5.433 0 0 1 2.57 3.54c.282-.08.574-.121.868-.12.884 0 1.73.358 2.347.992s.948 1.49.922 2.373ZM10.721 8.421c.247 2.98.427 5.697 0 8.672a.264.264 0 0 1-.53 0c-.395-2.946-.22-5.718 0-8.672a.264.264 0 0 1 .53 0ZM9.072 9.448c.285 2.659.37 4.986-.006 7.655a.277.277 0 0 1-.55 0c-.331-2.63-.256-5.02 0-7.655a.277.277 0 0 1 .556 0Zm-1.663-.257c.27 2.726.39 5.171 0 7.904a.266.266 0 0 1-.532 0c-.38-2.69-.257-5.21 0-7.904a.266.266 0 0 1 .532 0Zm-1.647.77a26.108 26.108 0 0 1-.008 7.147.272.272 0 0 1-.542 0 27.955 27.955 0 0 1 0-7.147.275.275 0 0 1 .55 0Zm-1.67 1.769c.421 1.865.228 3.5-.029 5.388a.257.257 0 0 1-.514 0c-.21-1.858-.398-3.549 0-5.389a.272.272 0 0 1 .543 0Zm-1.655-.273c.388 1.897.26 3.508-.01 5.412-.026.28-.514.283-.54 0-.244-1.878-.347-3.54-.01-5.412a.283.283 0 0 1 .56 0Zm-1.668.911c.4 1.268.257 2.292-.026 3.572a.257.257 0 0 1-.514 0c-.241-1.262-.354-2.312-.023-3.572a.283.283 0 0 1 .563 0Z",
+      "Tidal": "M12.012 3.992L8.008 7.996 4.004 3.992 0 7.996 4.004 12l4.004-4.004L12.012 12l-4.004 4.004 4.004 4.004 4.004-4.004L12.012 12l4.004-4.004-4.004-4.004zM16.042 7.996l3.979-3.979L24 7.996l-3.979 3.979z",
+      "Deezer": "M.693 10.024c.381 0 .693-1.256.693-2.807 0-1.55-.312-2.807-.693-2.807C.312 4.41 0 5.666 0 7.217s.312 2.808.693 2.808ZM21.038 1.56c-.364 0-.684.805-.91 2.096C19.765 1.446 19.184 0 18.526 0c-.78 0-1.464 2.036-1.784 5-.312-2.158-.788-3.536-1.325-3.536-.745 0-1.386 2.704-1.62 6.472-.442-1.932-1.083-3.145-1.793-3.145s-1.35 1.213-1.793 3.145c-.242-3.76-.874-6.463-1.628-6.463-.537 0-1.013 1.378-1.325 3.535C6.938 2.036 6.262 0 5.474 0c-.658 0-1.247 1.447-1.602 3.665-.217-1.291-.546-2.105-.91-2.105-.675 0-1.221 2.807-1.221 6.272 0 3.466.546 6.273 1.221 6.273.277 0 .537-.476.736-1.273.32 2.928.996 4.938 1.776 4.938.606 0 1.143-1.204 1.507-3.11.251 3.622.875 6.195 1.602 6.195.46 0 .875-1.023 1.187-2.677C10.142 21.6 11 24 12.004 24c1.005 0 1.863-2.4 2.235-5.822.312 1.654.727 2.677 1.186 2.677.728 0 1.352-2.573 1.603-6.195.364 1.906.9 3.11 1.507 3.11.78 0 1.455-2.01 1.775-4.938.208.797.46 1.273.737 1.273.675 0 1.22-2.807 1.22-6.273-.008-3.457-.553-6.272-1.23-6.272ZM23.307 10.024c.381 0 .693-1.256.693-2.807 0-1.55-.312-2.807-.693-2.807-.381 0-.693 1.256-.693 2.807s.312 2.808.693 2.808Z",
+      "Discogs": "M1.7422 11.982c0-5.6682 4.61-10.2782 10.2758-10.2782 1.8238 0 3.5372.48 5.0251 1.3175l.8135-1.4879C16.1768.588 14.2474.036 12.1908.0024h-.1944C5.4091.0144.072 5.3107 0 11.886v.1152c.0072 3.4389 1.4567 6.5345 3.7748 8.7207l1.1855-1.2814c-1.9798-1.8743-3.218-4.526-3.218-7.4585zM20.362 3.4053l-1.1543 1.2406c1.903 1.867 3.0885 4.4636 3.0885 7.3361 0 5.6658-4.61 10.2758-10.2758 10.2758-1.783 0-3.4605-.456-4.922-1.2575l-.8542 1.5214c1.7086.9384 3.6692 1.4735 5.7546 1.4759C18.6245 23.9976 24 18.6246 24 11.9988c-.0048-3.3717-1.399-6.4146-3.638-8.5935zM1.963 11.982c0 2.8701 1.2119 5.4619 3.146 7.2953l1.1808-1.2767c-1.591-1.5166-2.587-3.6524-2.587-6.0186 0-4.586 3.7293-8.3152 8.3152-8.3152 1.483 0 2.875.3912 4.082 1.0751l.8351-1.5262C15.481 2.395 13.8034 1.927 12.018 1.927 6.4746 1.9246 1.963 6.4362 1.963 11.982zm18.3702 0c0 4.586-3.7293 8.3152-8.3152 8.3152-1.4327 0-2.7837-.3648-3.962-1.0055l-.852 1.5166c1.4303.7823 3.0718 1.2287 4.814 1.2287 5.5434 0 10.055-4.5116 10.055-10.055 0-2.8077-1.1567-5.3467-3.0165-7.1729l-1.183 1.2743c1.519 1.507 2.4597 3.5924 2.4597 5.8986zm-1.9486 0c0 3.5109-2.8558 6.3642-6.3642 6.3642a6.3286 6.3286 0 01-3.0069-.756l-.8471 1.507c1.147.624 2.4597.9768 3.854.9768 4.4636 0 8.0944-3.6308 8.0944-8.0944 0-2.239-.9143-4.2692-2.3902-5.7378l-1.1783 1.267c1.1351 1.152 1.8383 2.731 1.8383 4.4732zm-14.4586 0c0 2.3014.9671 4.382 2.515 5.8578l1.1734-1.2695c-1.207-1.159-1.9606-2.786-1.9606-4.5883 0-3.5108 2.8557-6.3642 6.3642-6.3642 1.1423 0 2.215.3048 3.1437.8352l.8303-1.5167c-1.1759-.6647-2.5317-1.0487-3.974-1.0487-4.4612 0-8.092 3.6308-8.092 8.0944zm12.5292 0c0 2.4502-1.987 4.4372-4.4372 4.4372a4.4192 4.4192 0 01-2.0614-.5088l-.8351 1.4879a6.1135 6.1135 0 002.8965.727c3.3885 0 6.1434-2.7548 6.1434-6.1433 0-1.6774-.6767-3.1989-1.7686-4.3076l-1.1615 1.2503c.7559.7967 1.2239 1.8718 1.2239 3.0573zm-10.5806 0c0 1.7374.7247 3.3069 1.8886 4.4252L8.92 15.1569l.0144.0144c-.8351-.8063-1.3559-1.9366-1.3559-3.1869 0-2.4502 1.9846-4.4372 4.4372-4.4372.8087 0 1.5646.2184 2.2174.5976l.8207-1.4975a6.097 6.097 0 00-3.0381-.8063c-3.3837-.0048-6.141 2.7525-6.141 6.141zm6.681 0c0 .2952-.2424.5351-.5376.5351-.2952 0-.5375-.24-.5375-.5351 0-.2976.24-.5375.5375-.5375.2952 0 .5375.24.5375.5375zm-3.9405 0c0-1.879 1.5239-3.4029 3.4005-3.4029 1.879 0 3.4005 1.5215 3.4005 3.4029 0 1.879-1.5239 3.4005-3.4005 3.4005S8.6151 13.861 8.6151 11.982zm.1488 0c.0048 1.7974 1.4567 3.2493 3.2517 3.2517 1.795 0 3.254-1.4567 3.254-3.2517-.0023-1.7974-1.4566-3.2517-3.254-3.254-1.795 0-3.2517 1.4566-3.2517 3.254Z",
+      "More…": "M5 10a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4zm7 0a2 2 0 100 4 2 2 0 000-4z"
+  };
+
+  // User preferences, shared by every SoundCloud page.
+  const SERVICE_IDS = Object.keys(ICONS);
+  const prefs = { services: SERVICE_IDS.map((id) => ({ id, on: true })), collapsed: false };
+
+  async function loadPrefs() {
+    try {
+      const saved = (await ext.storage.local.get('prefs')).prefs;
+      if (!saved) return;
+      const known = (saved.services ?? []).filter((x) => SERVICE_IDS.includes(x?.id));
+      const missing = SERVICE_IDS.filter((id) => !known.some((x) => x.id === id));
+      prefs.services = [...known.map((x) => ({ id: x.id, on: x.on !== false })), ...missing.map((id) => ({ id, on: true }))];
+      prefs.collapsed = !!saved.collapsed;
+    } catch {
+      // Keep the defaults.
+    }
+  }
+  const savePrefs = () => ext.storage.local.set({ prefs }).catch(() => {});
+
+  // Links for one matched song, in the user's order and without the services
+  // they switched off. Apple Music and Shazam are exact (they come from the
+  // match); the others open that service's search for the song, and "More"
+  // opens song.link, which resolves the exact page on many services.
+  function serviceLinks(match) {
+    const https = (u) => (/^https:\/\//.test(u ?? '') ? u : null);
+    const q = encodeURIComponent(`${match.artist ?? ''} ${match.title ?? ''}`.trim());
+    const apple = https(match.appleMusicURL);
+    const shazam = https(match.webURL);
+    const urls = {
+      'Apple Music': apple,
+      Shazam: shazam,
+      Spotify: q && `https://open.spotify.com/search/${q}`,
+      YouTube: q && `https://www.youtube.com/results?search_query=${q}`,
+      Bandcamp: q && `https://bandcamp.com/search?q=${q}&item_type=t`,
+      Beatport: q && `https://www.beatport.com/search?q=${q}`,
+      SoundCloud: q && `https://soundcloud.com/search/sounds?q=${q}`,
+      Tidal: q && `https://tidal.com/search?q=${q}`,
+      Deezer: q && `https://www.deezer.com/search/${q}`,
+      Discogs: q && `https://www.discogs.com/search/?q=${q}&type=all`,
+      'More…': apple && `https://song.link/${apple}`,
+    };
+    const exact = new Set(['Apple Music', 'Shazam']);
+    return prefs.services
+      .filter((x) => x.on && urls[x.id])
+      .map(({ id }) => [id, urls[id], id === 'More…' ? 'More services (song.link)' : exact.has(id) ? id : `Search on ${id}`]);
+  }
+
+  const STYLE = `
+    :host { all: initial; }
+    .panel {
+      position: fixed; right: 16px; bottom: 64px; z-index: 2147483000;
+      width: 400px; max-height: min(70vh, 640px); display: flex; flex-direction: column;
+      font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      color: #f2f2f2; background: rgba(24,24,24,.96); border: 1px solid #3a3a3a;
+      border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.45); overflow: hidden;
+    }
+    .panel.collapsed { width: auto; }
+    .panel.collapsed .body, .panel.collapsed .actions { display: none; }
+    header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; user-select: none; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #f50; flex: none; }
+    .dot.busy { animation: pulse 1s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .25; } }
+    .title { font-weight: 600; }
+    .status { color: #a0a0a0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    button {
+      font: inherit; color: #f2f2f2; background: #333; border: 0; border-radius: 6px;
+      padding: 4px 9px; cursor: pointer;
+    }
+    button:hover { background: #444; }
+    button.primary { background: #f50; }
+    button.primary:hover { background: #ff6a1f; }
+    .bar { height: 2px; background: #333; }
+    .bar > i { display: block; height: 100%; width: 0; background: #f50; transition: width .2s; }
+    .body { overflow-y: auto; }
+    .msg { padding: 12px; color: #c8c8c8; }
+    .msg.error { color: #ff8a80; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-top: 1px solid #2c2c2c; }
+    .row.current { background: rgba(255,85,0,.16); box-shadow: inset 3px 0 #f50; }
+    .row.weak .song, .row.weak .artist, .row.weak .art { opacity: .6; }
+    .time { font-variant-numeric: tabular-nums; min-width: 52px; text-align: center; padding: 3px 6px; }
+    .art { width: 36px; height: 36px; border-radius: 4px; background: #333; object-fit: cover; flex: none; }
+    .meta { min-width: 0; flex: 1; }
+    .names { cursor: pointer; }
+    .names span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .names:hover span { text-decoration: underline; }
+    .links a { text-decoration: none; }
+    .song { font-weight: 600; }
+    .artist { color: #a0a0a0; }
+    .links { display: flex; flex-wrap: wrap; gap: 4px 9px; margin-top: 5px; }
+    .links a { display: inline-flex; color: #8f8f8f; overflow: visible; }
+    .links a:hover { color: #f50; }
+    .links svg { width: 15px; height: 15px; fill: currentColor; display: block; }
+    .row { align-items: flex-start; }
+    .artlink { flex: none; display: block; }
+    .gear { background: none; padding: 2px 4px; display: flex; color: #a0a0a0; }
+    .gear:hover, .gear.on { background: none; color: #f50; }
+    .gear svg { width: 15px; height: 15px; fill: currentColor; display: block; }
+    .panel.collapsed .gear, .panel.collapsed .settings { display: none; }
+    .settings { display: none; overflow-y: auto; padding: 6px 0; }
+    .panel.configuring .settings { display: block; }
+    .panel.configuring .body, .panel.configuring .actions { display: none; }
+    .settings h4 { margin: 4px 12px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
+    .svc { display: flex; align-items: center; gap: 8px; padding: 4px 12px; }
+    .svc.off .name, .svc.off svg { opacity: .4; }
+    .svc svg { width: 15px; height: 15px; fill: #c8c8c8; flex: none; }
+    .svc .name { flex: 1; }
+    .svc button { padding: 1px 7px; }
+    .svc button:disabled { opacity: .3; cursor: default; }
+    .svc input { accent-color: #f50; margin: 0; }
+    .actions { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #2c2c2c; }
+  `;
+
+  const ui = (() => {
+    let host, root, els;
+
+    const GEAR =
+      'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
+    // Whether header clicks update the saved open/closed preference.
+    let rememberCollapse = true;
+
+    const icon = (d) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+      return svg;
+    };
+
+    function renderSettings() {
+      const list = prefs.services;
+      const changed = () => {
+        savePrefs();
+        renderSettings();
+        for (const item of rows.values()) item.renderLinks();
+      };
+      els.settings.replaceChildren(
+        el('h4', null, 'Services'),
+        ...list.map((svc, i) => {
+          const row = el('label', svc.on ? 'svc' : 'svc off');
+          const box = el('input');
+          box.type = 'checkbox';
+          box.checked = svc.on;
+          box.addEventListener('change', () => {
+            svc.on = box.checked;
+            changed();
+          });
+          const move = (label, delta, title) => {
+            const b = el('button', null, label);
+            b.title = title;
+            b.disabled = i + delta < 0 || i + delta >= list.length;
+            b.addEventListener('click', (e) => {
+              e.preventDefault();
+              list.splice(i + delta, 0, list.splice(i, 1)[0]);
+              changed();
+            });
+            return b;
+          };
+          row.append(box, icon(ICONS[svc.id]), el('span', 'name', svc.id), move('↑', -1, 'Move up'), move('↓', 1, 'Move down'));
+          return row;
+        })
+      );
+    }
+
+    const el = (tag, cls, text) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+
+    function mount() {
+      if (host?.isConnected) return;
+      host = document.createElement('tracklister-panel');
+      root = host.attachShadow({ mode: 'closed' });
+      root.append(el('style', null, STYLE));
+      const panel = el('div', 'panel');
+      const header = el('header');
+      const dot = el('span', 'dot');
+      const status = el('span', 'status');
+      const gear = el('button', 'gear');
+      gear.title = 'Settings';
+      gear.append(icon(GEAR));
+      header.append(dot, el('span', 'title', 'Tracklist'), status, gear);
+      const bar = el('div', 'bar');
+      const fill = el('i');
+      bar.append(fill);
+      const body = el('div', 'body');
+      const actions = el('div', 'actions');
+      const settings = el('div', 'settings');
+      panel.append(header, bar, settings, body, actions);
+      root.append(panel);
+      header.addEventListener('click', () => {
+        const collapsed = panel.classList.toggle('collapsed');
+        if (rememberCollapse) {
+          prefs.collapsed = collapsed;
+          savePrefs();
+        }
+      });
+      gear.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const on = panel.classList.toggle('configuring');
+        gear.classList.toggle('on', on);
+        if (on) renderSettings();
+      });
+      els = { panel, dot, status, fill, body, actions, settings };
+      document.documentElement.append(host);
+    }
+
+    function unmount() {
+      host?.remove();
+      host = null;
+      rows?.clear();
+      currentRow = null;
+    }
+
+    function setStatus(text, { busy = false, progress = null } = {}) {
+      mount();
+      els.status.textContent = text;
+      els.dot.classList.toggle('busy', busy);
+      els.fill.style.width = progress == null ? '0' : `${Math.round(progress * 100)}%`;
+    }
+
+    function setActions(defs) {
+      mount();
+      els.actions.replaceChildren(
+        ...defs.map((d) => {
+          const b = el('button', d.primary ? 'primary' : null, d.label);
+          b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            d.onClick(b);
+          });
+          return b;
+        })
+      );
+    }
+
+    function showMessage(text, isError = false) {
+      mount();
+      clearRows();
+      els.body.replaceChildren(el('div', isError ? 'msg error' : 'msg', text));
+    }
+
+    // Rows are kept and updated in place, keyed by song. Rebuilding the list
+    // on every new sample made it flicker and swallowed clicks mid-press.
+    const rows = new Map();
+    let seekHandler = () => {};
+
+    function createRow(e) {
+      const row = el('div', 'row');
+      const time = el('button', 'time');
+      time.addEventListener('click', () => seekHandler(Number(row.dataset.start), time));
+      // The artwork opens the first enabled service.
+      const artLink = el('a', 'artlink');
+      artLink.target = '_blank';
+      artLink.rel = 'noopener noreferrer';
+      const art = el('img', 'art');
+      art.loading = 'lazy';
+      art.referrerPolicy = 'no-referrer';
+      if (/^https:\/\//.test(e.match.artworkURL ?? '')) art.src = e.match.artworkURL;
+      artLink.append(art);
+      const meta = el('div', 'meta');
+      // Title and artist act as one target: hovering either underlines both,
+      // clicking copies "Artist - Title".
+      const names = el('div', 'names');
+      names.setAttribute('role', 'button');
+      const song = el('span', 'song', e.match.title || 'Unknown title');
+      const artist = el('span', 'artist', e.match.artist || '');
+      names.append(song, artist);
+      names.addEventListener('click', async () => {
+        if (names.dataset.busy) return;
+        const text = [e.match.artist, e.match.title].filter(Boolean).join(' - ');
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          return;
+        }
+        names.dataset.busy = '1';
+        const original = artist.textContent;
+        artist.textContent = 'Copied';
+        setTimeout(() => {
+          artist.textContent = original;
+          delete names.dataset.busy;
+        }, 1000);
+      });
+      meta.append(names);
+      const links = el('div', 'links');
+      const renderLinks = () => {
+        const list = serviceLinks(e.match);
+        if (list[0]) {
+          artLink.href = list[0][1];
+          artLink.title = `Open in ${list[0][0] === 'More…' ? 'song.link' : list[0][0]}`;
+        } else {
+          artLink.removeAttribute('href');
+          artLink.removeAttribute('title');
+        }
+        links.replaceChildren(
+          ...list.map(([label, href, title]) => {
+            const a = el('a');
+            a.append(icon(ICONS[label] ?? ICONS['More…']));
+            a.setAttribute('aria-label', title);
+            a.href = href;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.title = title;
+            return a;
+          })
+        );
+      };
+      renderLinks();
+      meta.append(links);
+      row.append(time, artLink, meta);
+      return { row, time, renderLinks };
+    }
+
+    function clearRows() {
+      currentRow = null;
+      rows.clear();
+    }
+
+    function showEntries(entries, onSeek, emptyText) {
+      mount();
+      seekHandler = onSeek;
+      if (!entries.length) {
+        clearRows();
+        els.body.replaceChildren(el('div', 'msg', emptyText));
+        return;
+      }
+      els.body.querySelector(':scope > .msg')?.remove();
+
+      const seen = new Map();
+      const wanted = [];
+      for (const e of entries) {
+        // The same song can legitimately appear twice in a set.
+        const n = seen.get(e.key) ?? 0;
+        seen.set(e.key, n + 1);
+        const id = `${e.key}#${n}`;
+        let item = rows.get(id);
+        if (!item) {
+          item = createRow(e);
+          rows.set(id, item);
+        }
+        const label = fmtTime(e.start);
+        if (item.time.textContent !== label && !item.time.dataset.busy) item.time.textContent = label;
+        item.row.dataset.start = String(e.start);
+        item.row.classList.toggle('weak', e.hits <= 1);
+        wanted.push([id, item.row]);
+      }
+      const keep = new Set(wanted.map(([id]) => id));
+      for (const [id, item] of rows) {
+        if (!keep.has(id)) {
+          if (item.row === currentRow) currentRow = null;
+          item.row.remove();
+          rows.delete(id);
+        }
+      }
+      wanted.forEach(([, row], i) => {
+        if (els.body.children[i] !== row) els.body.insertBefore(row, els.body.children[i] ?? null);
+      });
+    }
+
+    // Marks the row for the song at `position` seconds, and scrolls to it
+    // whenever the current song changes (not on every tick, so the list can
+    // still be scrolled by hand).
+    let currentRow = null;
+    function highlight(position) {
+      if (!host?.isConnected) return;
+      let match = null;
+      if (Number.isFinite(position)) {
+        for (const row of els.body.children) {
+          if (!row.dataset?.start) continue;
+          if (Number(row.dataset.start) <= position + 1) match = row;
+          else break;
+        }
+      }
+      if (match === currentRow) return;
+      currentRow?.classList.remove('current');
+      currentRow = match;
+      if (!match) return;
+      match.classList.add('current');
+      const top = match.offsetTop - els.body.offsetTop;
+      els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior: 'smooth' });
+    }
+
+    // `remember` is false on pages where the panel is forced shut, so opening
+    // it there does not change the saved preference.
+    const collapse = (on, remember = true) => {
+      mount();
+      rememberCollapse = remember;
+      els.panel.classList.toggle('collapsed', on);
+    };
+
+    return { mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
+  })();
+
+  // ------------------------------------------------------------------ seek
+  // Seeks SoundCloud's own player in place (never reloads the page) by
+  // replaying the mouse gestures its waveform and timeline respond to.
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const timeline = () => document.querySelector('.playbackTimeline__progressWrapper');
+  // Read times from the clock the user sees ("1:05:30"); the progress bar's
+  // aria values are on a different scale from the real duration.
+  const clock = (selector) => {
+    const text = document.querySelector(selector)?.textContent ?? '';
+    const m = text.match(/(?:(\d+):)?(\d{1,2}):(\d{2})\s*$/);
+    return m ? Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : NaN;
+  };
+  const playerPosition = () => clock('.playbackTimeline__timePassed');
+  const playerDuration = () => clock('.playbackTimeline__duration');
+  const isPlaying = () => !!document.querySelector('.playControls__play.playing');
+  const samePath = (a, b) => (a ?? '').replace(/\/+$/, '') === (b ?? '').replace(/\/+$/, '');
+  const isLoadedInPlayer = (track) =>
+    samePath(
+      document.querySelector('.playbackSoundBadge__titleLink')?.getAttribute('href'),
+      new URL(track.permalink_url || location.href).pathname
+    );
+
+  function gesture(target, x, y) {
+    const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0 };
+    const fire = (el, Type, name, extra) => el.dispatchEvent(new Type(name, { ...init, ...extra }));
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    // Hover first: players often take the seek position from the last move.
+    fire(target, PointerEvent, 'pointermove', pointer);
+    fire(target, MouseEvent, 'mousemove');
+    fire(target, PointerEvent, 'pointerdown', { ...pointer, buttons: 1 });
+    fire(target, MouseEvent, 'mousedown', { buttons: 1 });
+    fire(target, PointerEvent, 'pointerup', pointer);
+    fire(target, MouseEvent, 'mouseup');
+    fire(target, MouseEvent, 'click');
+  }
+
+  function clickAtFraction(el, fraction) {
+    const r = el.getBoundingClientRect();
+    if (!r.width) return false;
+    const x = r.left + r.width * Math.min(0.999, Math.max(0, fraction));
+    gesture(el, x, r.top + r.height / 2);
+    return true;
+  }
+
+  // A seek counts as on target when the clock shows the song's start or just
+  // after it; landing even a second early would show the previous song.
+  const onTarget = (pos, sec) => pos >= sec && pos <= sec + 5;
+
+  // Waits for the player clock to settle after a seek and returns it.
+  const settle = async (sec) => {
+    let pos = NaN;
+    for (let i = 0; i < 10; i++) {
+      await sleep(150);
+      pos = playerPosition();
+      if (onTarget(pos, sec)) break;
+    }
+    return pos;
+  };
+
+  async function seekTo(sec, track) {
+    const total = track.duration / 1000;
+    if (!(total > 0)) return false;
+
+    // Make this track the one in the player first.
+    if (!isLoadedInPlayer(track)) {
+      document.querySelector('.fullHero .sc-button-play, .l-listen-hero .sc-button-play')?.click();
+      for (let i = 0; i < 30 && !isLoadedInPlayer(track); i++) await sleep(100);
+    }
+
+    // Click the hero waveform (its top canvas is what receives real clicks),
+    // then the bottom timeline, each time correcting by however far off the
+    // previous click landed.
+    const canvases = document.querySelectorAll('.fullHero .waveform__scene canvas, .l-listen-hero .waveform__scene canvas');
+    const canvas = canvases[canvases.length - 1];
+    const aim = Math.min(total - 1, sec + 1.5);
+    let fraction = aim / total;
+    let pos = NaN;
+    for (let attempt = 0; attempt < 4 && !onTarget(pos, sec); attempt++) {
+      const target = attempt < 2 && canvas ? canvas : isLoadedInPlayer(track) ? timeline() : null;
+      if (!target) continue;
+      if (Number.isFinite(pos)) fraction += (aim - pos) / (playerDuration() || total);
+      if (!clickAtFraction(target, fraction)) continue;
+      pos = await settle(sec);
+    }
+    const ok = Math.abs(pos - sec) <= 15;
+
+    // Whatever happened above, the song should be playing afterwards.
+    for (let i = 0; i < 6 && !isPlaying(); i++) await sleep(150);
+    if (!isPlaying() && isLoadedInPlayer(track)) document.querySelector('.playControls__play')?.click();
+    return ok;
+  }
+
+  // ------------------------------------------------------------------ scan
+
+  const nativeIdentify = (payload) =>
+    ext.runtime.sendMessage({ type: 'identify', ...payload }).catch((err) => ({
+      ok: false,
+      native: false,
+      error: String(err?.message ?? err),
+    }));
+
+  const toText = (entries) => entries.map((e) => `[${fmtTime(e.start)}] ${e.match.artist} - ${e.match.title}`).join('\n');
+
+  function finishedActions(track, entries) {
+    ui.setActions([
+      {
+        label: 'Copy tracklist',
+        primary: true,
+        onClick: async (btn) => {
+          await navigator.clipboard.writeText(toText(entries));
+          btn.textContent = 'Copied';
+          setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
+        },
+      },
+      { label: 'Rescan', onClick: () => scan(track, { force: true }) },
+    ]);
+  }
+
+  async function scan(track, { force = false } = {}) {
+    const id = ++runId;
+    const alive = () => id === runId;
+    const cacheKey = CFG.cachePrefix + track.id;
+    const onSeek = async (sec, button) => {
+      if (button?.dataset.busy) return;
+      if (button) button.dataset.busy = '1';
+      const ok = await seekTo(sec, track);
+      if (!button) return;
+      if (ok) {
+        delete button.dataset.busy;
+        return;
+      }
+      button.textContent = 'failed';
+      setTimeout(() => {
+        delete button.dataset.busy;
+        button.textContent = fmtTime(sec);
+      }, 1500);
+    };
+
+    // Results are written to the cache while the scan runs, so a reload or a
+    // later visit picks up where it stopped instead of starting over.
+    const samples = [];
+    let saveTimer = null;
+    let complete = false;
+    const saveNow = () => {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      return ext.storage.local
+        .set({ [cacheKey]: { v: 2, at: Date.now(), complete, samples } })
+        .catch(() => {});
+    };
+    const saveSoon = () => {
+      saveTimer ??= setTimeout(saveNow, 1500);
+    };
+    const timeKey = (t) => Math.round(t * 10);
+
+    try {
+      if (force) {
+        await ext.storage.local.remove(cacheKey);
+      } else {
+        const cached = (await ext.storage.local.get(cacheKey))[cacheKey];
+        if (!alive()) return;
+        if (Array.isArray(cached?.samples)) {
+          samples.push(...cached.samples);
+          // Caches from before partial saving existed were only written when complete.
+          if (cached.complete ?? true) {
+            const entries = buildTracklist(samples);
+            ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
+            ui.setStatus(`${entries.length} tracks (saved)`);
+            finishedActions(track, entries);
+            return;
+          }
+        }
+      }
+
+      ui.setActions([]);
+      if (samples.length) {
+        ui.showEntries(buildTracklist(samples), onSeek, 'Resuming…');
+        ui.setStatus('resuming…', { busy: true });
+      } else {
+        ui.showMessage('Locating the audio stream…');
+        ui.setStatus('starting…', { busy: true });
+      }
+
+      const clientId = current.clientId;
+      if (!clientId) throw new Error('Could not find the SoundCloud client id on this page. Reload and try again.');
+      let pl = await resolvePlaylist(track, clientId);
+      if (!alive()) return;
+
+      const have = new Set(samples.map((s) => timeKey(s.time)));
+      const fullPlan = planSamples(pl);
+      const plan = fullPlan.filter((segIdx) => !have.has(timeKey(pl.segments[segIdx].start)));
+      const already = fullPlan.length - plan.length;
+      let done = 0;
+      let failures = 0;
+      let failed = 0;
+      let fatal = null;
+      let stopped = false;
+      let refreshing = null;
+      let generation = 0;
+
+      const refresh = (seenGeneration) => {
+        if (seenGeneration !== generation) return refreshing ?? Promise.resolve();
+        refreshing ??= resolvePlaylist(track, clientId)
+          .then((fresh) => {
+            if (fresh.segments.length === pl.segments.length) pl = fresh;
+            generation += 1;
+          })
+          .finally(() => (refreshing = null));
+        return refreshing;
+      };
+
+      const render = () => {
+        const entries = buildTracklist(samples);
+        ui.showEntries(entries, onSeek, 'Listening… nothing recognised yet.');
+        ui.setStatus(`${already + done}/${fullPlan.length} samples · ${entries.length} tracks`, {
+          busy: true,
+          progress: (already + done) / fullPlan.length,
+        });
+      };
+
+      ui.setActions([{ label: 'Stop', onClick: () => (stopped = true) }]);
+      render();
+
+      let cursor = 0;
+      const worker = async () => {
+        while (alive() && !fatal && !stopped && cursor < plan.length) {
+          const segIdx = plan[cursor++];
+          let res;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const gen = generation;
+            const slice = sliceFor(pl, segIdx);
+            res = await nativeIdentify({ init: pl.init, segments: slice.segments, ext: pl.ext, window: CFG.window });
+            if (res?.ok || ![401, 403, 410].includes(res?.status)) break;
+            // Signed segment URLs expire; fetch a fresh playlist and retry once.
+            await refresh(gen).catch(() => {});
+          }
+          const time = pl.segments[segIdx].start;
+          if (res?.ok) {
+            // Keep the result even if the user has navigated away meanwhile.
+            samples.push({ time, match: res.match ?? null });
+            saveSoon();
+          }
+          if (!alive()) return;
+          done += 1;
+          if (res?.ok) {
+            failures = 0;
+          } else {
+            failures += 1;
+            failed += 1;
+            // Shazam's 401s can be transient, so only give up on them when
+            // nothing has ever matched or they keep coming.
+            const hopeless = res?.fatal && (samples.length === 0 ? failures >= 2 : failures >= 6);
+            if (res?.native === false || hopeless || failures >= 8) fatal = res?.error || 'The native app did not answer.';
+          }
+          render();
+        }
+      };
+      await Promise.all(Array.from({ length: CFG.concurrency }, worker));
+
+      complete = !fatal && !stopped && alive() && failed === 0 && cursor >= plan.length;
+      await saveNow();
+      if (!alive()) return;
+
+      const entries = buildTracklist(samples);
+      ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
+      if (fatal) {
+        if (!entries.length) ui.showMessage(fatal, true);
+        ui.setStatus(entries.length ? `${entries.length} tracks · interrupted: ${fatal}` : 'failed');
+        ui.setActions([
+          { label: 'Continue', primary: true, onClick: () => scan(track) },
+          { label: 'Start over', onClick: () => scan(track, { force: true }) },
+        ]);
+        return;
+      }
+      if (!complete) {
+        ui.setStatus(`${entries.length} tracks (${stopped ? 'stopped early' : `${failed} samples failed`})`);
+        ui.setActions([
+          { label: 'Continue', primary: true, onClick: () => scan(track) },
+          {
+            label: 'Copy tracklist',
+            onClick: async (btn) => {
+              await navigator.clipboard.writeText(toText(entries));
+              btn.textContent = 'Copied';
+              setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
+            },
+          },
+        ]);
+        return;
+      }
+      ui.setStatus(`${entries.length} tracks${pl.snipped ? ' · preview only' : ''}`);
+      finishedActions(track, entries);
+    } catch (err) {
+      if (samples.length) await saveNow();
+      if (!alive()) return;
+      ui.showMessage(String(err?.message ?? err), true);
+      ui.setStatus('failed');
+      ui.setActions([{ label: 'Try again', primary: true, onClick: () => scan(track) }]);
+    }
+  }
+
+  // ------------------------------------------------------------ navigation
+
+  async function onPage() {
+    const id = ++runId;
+    current = null;
+    if (!looksLikeTrackPath(location.pathname)) {
+      ui.unmount();
+      return;
+    }
+    let hydration;
+    try {
+      hydration = await loadHydration(location.origin + location.pathname);
+    } catch {
+      hydration = [];
+    }
+    if (id !== runId) return;
+    const track = hydration.find((h) => h.hydratable === 'sound')?.data;
+    if (!track || track.kind !== 'track') {
+      ui.unmount();
+      return;
+    }
+    current = { track, clientId: clientIdFromPage(hydration) };
+
+    if (track.duration / 1000 >= CFG.autoMinDuration) {
+      ui.collapse(prefs.collapsed);
+      scan(track);
+    } else {
+      // Probably a single song: stay out of the way unless asked.
+      ui.setStatus('single track');
+      ui.showMessage('This looks like a single track, not a set.');
+      ui.setActions([{ label: 'Identify anyway', primary: true, onClick: () => scan(track) }]);
+      ui.collapse(true, false);
+    }
+  }
+
+  // SoundCloud is a single-page app, so watch for in-page navigation.
+  let lastPath = null;
+  const tick = () => {
+    if (location.pathname === lastPath) return;
+    lastPath = location.pathname;
+    onPage();
+  };
+  loadPrefs().finally(() => {
+    tick();
+    setInterval(tick, 700);
+  });
+
+  // Follow SoundCloud's player: highlight the song playing right now.
+  setInterval(() => {
+    const track = current?.track;
+    ui.highlight(track && isLoadedInPlayer(track) ? playerPosition() : null);
+  }, 500);
+})();

@@ -1,0 +1,283 @@
+//
+//  TrackIdentifier.swift
+//  Tracklister Extension
+//
+//  Downloads a short slice of an HLS audio stream, decodes it, and matches it
+//  against the Shazam catalogue with ShazamKit.
+//
+
+import AVFoundation
+import Foundation
+import ShazamKit
+
+struct IdentifyError: Error {
+    let message: String
+    var status: Int?
+    /// True when retrying other samples cannot succeed either.
+    var fatal = false
+}
+
+enum TrackIdentifier {
+
+    /// Hosts audio may be downloaded from. Tests may widen this.
+    nonisolated(unsafe) static var allowedHostSuffixes = ["sndcdn.com", "soundcloud.cloud", "soundcloud.com"]
+
+    private static let sampleRate = 44_100.0
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.httpAdditionalHeaders = [
+            "Origin": "https://soundcloud.com",
+            "Referer": "https://soundcloud.com/",
+        ]
+        return URLSession(configuration: config)
+    }()
+
+    private static let initSegments = InitSegmentCache()
+
+    // MARK: - Message entry point
+
+    /// Handles one `identify` message from the web extension and always
+    /// returns a JSON-compatible reply.
+    static func handle(_ message: [String: Any]) async -> [String: Any] {
+        do {
+            let segments = try (message["segments"] as? [String] ?? []).map(validatedURL)
+            guard !segments.isEmpty, segments.count <= 12 else {
+                throw IdentifyError(message: "Expected between 1 and 12 audio segments.")
+            }
+            let initURL = try (message["init"] as? String).map(validatedURL)
+            let ext = (message["ext"] as? String) == "mp3" ? "mp3" : "mp4"
+            let window = min(12, max(3, (message["window"] as? NSNumber)?.doubleValue ?? 12))
+            let skip = max(0, (message["skip"] as? NSNumber)?.doubleValue ?? 0)
+
+            let audio = try await download(initURL: initURL, segments: segments)
+            let buffer = try await decode(audio, fileExtension: ext, skip: skip, duration: window)
+            let match = try await shazam(buffer)
+
+            var reply: [String: Any] = ["ok": true]
+            if let match { reply["match"] = match }
+            return reply
+        } catch let error as IdentifyError {
+            var reply: [String: Any] = ["ok": false, "error": error.message]
+            if let status = error.status { reply["status"] = status }
+            if error.fatal { reply["fatal"] = true }
+            return reply
+        } catch {
+            return ["ok": false, "error": describe(error)]
+        }
+    }
+
+    // MARK: - Download
+
+    private static func validatedURL(_ string: String) throws -> URL {
+        guard let url = URL(string: string), url.scheme == "https" || isLoopback(url), let host = url.host?.lowercased(),
+              allowedHostSuffixes.contains(where: { host == $0 || host.hasSuffix("." + $0) })
+        else {
+            throw IdentifyError(message: "Refusing to download from an unexpected address.")
+        }
+        return url
+    }
+
+    private static func isLoopback(_ url: URL) -> Bool {
+        url.scheme == "http" && url.host == "127.0.0.1" && allowedHostSuffixes.contains("127.0.0.1")
+    }
+
+    private static func fetch(_ url: URL) async throws -> Data {
+        let (data, response) = try await session.data(from: url)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+        guard (200..<300).contains(status) else {
+            throw IdentifyError(message: "Audio download failed (HTTP \(status)).", status: status)
+        }
+        return data
+    }
+
+    private static func download(initURL: URL?, segments: [URL]) async throws -> Data {
+        var audio = Data()
+        if let initURL {
+            audio.append(try await initSegments.data(for: initURL, fetch: fetch))
+        }
+        // Fetch in parallel, then stitch back together in playlist order.
+        let parts = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+            for (index, url) in segments.enumerated() {
+                group.addTask { (index, try await fetch(url)) }
+            }
+            var parts = [Data](repeating: Data(), count: segments.count)
+            for try await (index, data) in group { parts[index] = data }
+            return parts
+        }
+        parts.forEach { audio.append($0) }
+        return audio
+    }
+
+    // MARK: - Decode
+
+    /// Decodes `duration` seconds of mono PCM starting `skip` seconds into the data.
+    private static func decode(_ data: Data, fileExtension: String, skip: Double, duration: Double) async throws -> AVAudioPCMBuffer {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tracklister-\(UUID().uuidString)")
+            .appendingPathExtension(fileExtension)
+        try data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let asset = AVURLAsset(url: file)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw IdentifyError(message: "The downloaded audio could not be read.")
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else {
+            throw IdentifyError(message: "The downloaded audio could not be decoded.")
+        }
+        reader.add(output)
+        guard reader.startReading() else {
+            throw IdentifyError(message: "Decoding failed: \(describe(reader.error))")
+        }
+
+        let skipFrames = Int(skip * sampleRate)
+        let wantFrames = Int(duration * sampleRate)
+        var samples = [Float]()
+        samples.reserveCapacity(skipFrames + wantFrames)
+
+        while samples.count < skipFrames + wantFrames, let sampleBuffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            let length = CMBlockBufferGetDataLength(block)
+            let count = length / MemoryLayout<Float>.size
+            guard count > 0 else { continue }
+            let old = samples.count
+            samples.append(contentsOf: repeatElement(0, count: count))
+            let status = samples.withUnsafeMutableBytes { raw in
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size,
+                                           destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
+            }
+            if status != kCMBlockBufferNoErr { samples.removeLast(count) }
+        }
+        reader.cancelReading()
+
+        let available = samples.count - skipFrames
+        guard available >= Int(3 * sampleRate) else {
+            throw IdentifyError(message: "Not enough audio decoded (\(max(0, available)) frames). \(describe(reader.error))")
+        }
+        let frames = min(available, wantFrames)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let channel = buffer.floatChannelData?[0]
+        else {
+            throw IdentifyError(message: "Could not allocate an audio buffer.")
+        }
+        samples.withUnsafeBufferPointer { source in
+            channel.update(from: source.baseAddress! + skipFrames, count: frames)
+        }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        return buffer
+    }
+
+    // MARK: - Shazam
+
+    /// Shazam's servers answer HTTP 401 to some requests when several arrive
+    /// at once, even for a correctly configured app. Matches therefore run
+    /// one at a time, and a 401 is retried before it is believed.
+    private static let gate = SerialGate()
+
+    private static func shazam(_ buffer: AVAudioPCMBuffer) async throws -> [String: Any]? {
+        let generator = SHSignatureGenerator()
+        try generator.append(buffer, at: nil)
+        let signature = generator.signature()
+
+        return try await gate.run {
+            var attempt = 0
+            while true {
+                attempt += 1
+                switch await SHSession().result(from: signature) {
+                case .match(let match):
+                    return match.mediaItems.first.map(describe)
+                case .noMatch:
+                    return nil
+                case .error(let error, _):
+                    let ns = error as NSError
+                    let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+                    let httpStatus = (underlying?.userInfo["AMSStatusCode"] as? NSNumber)?.intValue
+                    guard httpStatus == 401 else {
+                        throw IdentifyError(message: "Shazam error: \(describe(error))")
+                    }
+                    if attempt < 4 {
+                        try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
+                        continue
+                    }
+                    // Shazam names the identifier it checked, which for an app
+                    // extension is the containing app's, not the extension's.
+                    let debug = ns.userInfo[NSDebugDescriptionErrorKey] as? String ?? ""
+                    let reported = debug.range(of: #"\(([^)]+)\)"#, options: .regularExpression)
+                        .map { String(debug[$0].dropFirst().dropLast()) }
+                    let bundleID = reported ?? Bundle.main.bundleIdentifier ?? "this app"
+                    throw IdentifyError(
+                        message: "Shazam keeps refusing requests (HTTP 401). If this never works, check that the ShazamKit App Service "
+                            + "is enabled for \(bundleID) at developer.apple.com → Identifiers → App Services.",
+                        fatal: true)
+                }
+            }
+        }
+    }
+
+    private static func describe(_ item: SHMatchedMediaItem) -> [String: Any] {
+        var info: [String: Any] = [
+            "title": item.title ?? "",
+            "artist": item.artist ?? "",
+            "matchOffset": item.matchOffset,
+            "frequencySkew": Double(item.frequencySkew),
+        ]
+        if let id = item.shazamID { info["shazamID"] = id }
+        if let isrc = item.isrc { info["isrc"] = isrc }
+        if let url = item.appleMusicURL { info["appleMusicURL"] = url.absoluteString }
+        if let url = item.webURL { info["webURL"] = url.absoluteString }
+        if let url = item.artworkURL { info["artworkURL"] = url.absoluteString }
+        return info
+    }
+
+    private static func describe(_ error: Error?) -> String {
+        guard let error else { return "" }
+        let ns = error as NSError
+        return "\(ns.localizedDescription) [\(ns.domain) \(ns.code)]"
+    }
+}
+
+/// fMP4 streams share one init segment across every sample; fetch it once.
+private actor InitSegmentCache {
+    private var cache: [String: Data] = [:]
+
+    func data(for url: URL, fetch: @Sendable (URL) async throws -> Data) async throws -> Data {
+        // Signed query strings change, the path identifies the stream.
+        let key = (url.host ?? "") + url.path
+        if let hit = cache[key] { return hit }
+        let data = try await fetch(url)
+        if cache.count > 8 { cache.removeAll() }
+        cache[key] = data
+        return data
+    }
+}
+
+/// Runs async operations strictly one after another.
+private actor SerialGate {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T>(_ operation: @Sendable () async throws -> T) async rethrows -> T {
+        if busy {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        busy = true
+        defer {
+            if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
+        }
+        return try await operation()
+    }
+}
