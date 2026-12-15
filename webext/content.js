@@ -673,7 +673,13 @@
       els.panel.classList.toggle('collapsed', on);
     };
 
-    return { mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
+    // Step aside while SoundCloud shows a dialog (track editor, sign-in…),
+    // so the panel never sits on top of the dialog's own buttons.
+    const setHidden = (on) => {
+      if (host) host.style.display = on ? 'none' : '';
+    };
+
+    return { setHidden, mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
   })();
 
   // ------------------------------------------------------------------ seek
@@ -1027,8 +1033,16 @@
     setInterval(tick, 700);
   });
 
+  const dialogOpen = () =>
+    [...document.querySelectorAll('.modal, [role="dialog"], dialog[open]')].some((m) => {
+      if (!m.offsetWidth || !m.offsetHeight) return false;
+      const cs = getComputedStyle(m);
+      return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.1;
+    });
+
   // Follow SoundCloud's player: highlight the song playing right now.
   setInterval(() => {
+    ui.setHidden(dialogOpen());
     const track = current?.track;
     ui.highlight(track && isLoadedInPlayer(track) ? playerPosition() : null);
   }, 500);
