@@ -735,7 +735,10 @@
       error: String(err?.message ?? err),
     }));
 
-  const toText = (entries) => entries.map((e) => `[${fmtTime(e.start)}] ${e.match.artist} - ${e.match.title}`).join('\n');
+  // One "1:05:30 Artist - Title" line per song: the bare timestamp at the start
+  // of the line is the form SoundCloud turns into a link that seeks the track.
+  const toText = (entries) =>
+    entries.map((e) => `${fmtTime(e.start)} ${[e.match.artist, e.match.title].filter(Boolean).join(' - ')}`).join('\n');
 
   function finishedActions(track, entries) {
     ui.setActions([
