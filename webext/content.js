@@ -1021,6 +1021,59 @@
     }
   }
 
+  // ------------------------------------------------- timestamps on the page
+  // SoundCloud shows a pasted tracklist as plain text. Lines that start with
+  // a timestamp ("4:20 Artist - Title") in the description or in comments are
+  // made clickable here, jumping the player the same way the panel does.
+
+  const STAMP = /(^|\n)([ \t]*)((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]+\S)/g;
+  const SKIP = 'a, button, input, textarea, select, script, style, [contenteditable], .playControls, tracklister-panel';
+
+  function linkifyTimestamps() {
+    const track = current?.track;
+    const scope = document.querySelector('#content') ?? document.body;
+    if (!track || !scope) return;
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) =>
+        node.nodeValue.includes(':') && !node.parentElement?.closest(SKIP)
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT,
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const text = node.nodeValue;
+      STAMP.lastIndex = 0;
+      if (!STAMP.test(text)) continue;
+      STAMP.lastIndex = 0;
+      const parts = document.createDocumentFragment();
+      let last = 0;
+      for (let m; (m = STAMP.exec(text)); ) {
+        const start = m.index + m[1].length + m[2].length;
+        const [a, b, c] = m[3].split(':').map(Number);
+        const sec = c === undefined ? a * 60 + b : a * 3600 + b * 60 + c;
+        if (sec * 1000 > track.duration) continue;
+        parts.append(text.slice(last, start));
+        const link = document.createElement('a');
+        link.textContent = m[3];
+        link.href = `#t=${m[3]}`;
+        link.title = 'Jump to this point';
+        link.style.cssText = 'color: #f50; cursor: pointer; text-decoration: none;';
+        link.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (current?.track) seekTo(sec, current.track);
+        });
+        parts.append(link);
+        last = start + m[3].length;
+      }
+      if (!last) continue;
+      parts.append(text.slice(last));
+      node.replaceWith(parts);
+    }
+  }
+  setInterval(linkifyTimestamps, 1500);
+
   // SoundCloud is a single-page app, so watch for in-page navigation.
   let lastPath = null;
   const tick = () => {
