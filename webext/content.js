@@ -240,7 +240,7 @@
 
   // User preferences, shared by every SoundCloud page.
   const SERVICE_IDS = Object.keys(ICONS);
-  const prefs = { services: SERVICE_IDS.map((id) => ({ id, on: true })), collapsed: false };
+  const prefs = { services: SERVICE_IDS.map((id) => ({ id, on: true })), collapsed: false, skipUncertain: false };
 
   async function loadPrefs() {
     try {
@@ -250,6 +250,7 @@
       const missing = SERVICE_IDS.filter((id) => !known.some((x) => x.id === id));
       prefs.services = [...known.map((x) => ({ id: x.id, on: x.on !== false })), ...missing.map((id) => ({ id, on: true }))];
       prefs.collapsed = !!saved.collapsed;
+      prefs.skipUncertain = !!saved.skipUncertain;
     } catch {
       // Keep the defaults.
     }
@@ -350,7 +351,7 @@
     .settings { display: none; overflow-y: auto; padding: 6px 0; }
     .panel.configuring .settings { display: block; }
     .panel.configuring .body, .panel.configuring .actions { display: none; }
-    .settings h4 { margin: 4px 12px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
+    .settings h4 { margin: 10px 12px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
     .svc { display: flex; align-items: center; padding: 0 6px 0 12px; }
     .svc.dragging { background: #2e2e2e; }
     .svc .toggle { display: flex; align-items: center; gap: 8px; flex: 1; padding: 5px 0; cursor: pointer; }
@@ -391,8 +392,9 @@
         renderSettings();
         for (const item of rows.values()) item.renderLinks();
       };
-      els.settings.replaceChildren(
-        el('h4', null, 'Services · drag to reorder'),
+      // The services sit in their own container so dragging stays among them.
+      const services = el('div', 'svcs');
+      services.append(
         ...list.map((svc) => {
           const row = el('div', svc.on ? 'svc' : 'svc off');
           row.dataset.id = svc.id;
@@ -409,13 +411,30 @@
           grip.title = 'Drag to reorder';
           grip.append(icon(GRIP));
           makeDraggable(row, grip, () => {
-            const order = [...els.settings.querySelectorAll('.svc')].map((r) => r.dataset.id);
+            const order = [...services.querySelectorAll('.svc')].map((r) => r.dataset.id);
             list.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
             changed();
           });
           row.append(toggle, grip);
           return row;
         })
+      );
+      const skipRow = el('div', 'svc');
+      const skipToggle = el('label', 'toggle');
+      const skipBox = el('input');
+      skipBox.type = 'checkbox';
+      skipBox.checked = prefs.skipUncertain;
+      skipBox.addEventListener('change', () => {
+        prefs.skipUncertain = skipBox.checked;
+        savePrefs();
+      });
+      skipToggle.append(skipBox, el('span', 'name', 'Skip uncertain (dimmed) tracks'));
+      skipRow.append(skipToggle);
+      els.settings.replaceChildren(
+        el('h4', null, 'Services · drag to reorder'),
+        services,
+        el('h4', null, 'Copy tracklist'),
+        skipRow
       );
     }
 
@@ -827,8 +846,10 @@
 
   // One "1:05:30 Artist - Title" line per song: the bare timestamp at the start
   // of the line is the form SoundCloud turns into a link that seeks the track.
+  // With the "skip uncertain" setting on, songs heard in only one sample (the
+  // dimmed rows) are left out.
   const toText = (entries) =>
-    entries.map((e) => `${fmtTime(e.start)} ${[e.match.artist, e.match.title].filter(Boolean).join(' - ')}`).join('\n');
+    entries.filter((e) => !prefs.skipUncertain || e.hits > 1).map((e) => `${fmtTime(e.start)} ${[e.match.artist, e.match.title].filter(Boolean).join(' - ')}`).join('\n');
 
   function finishedActions(track, entries) {
     ui.setActions([
