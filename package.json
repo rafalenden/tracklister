@@ -1,0 +1,9 @@
+{
+  "name": "tracklister",
+  "private": true,
+  "scripts": {
+    "test": "npm run test:js && npm run test:swift",
+    "test:js": "node --test \"tests/js/*.test.mjs\"",
+    "test:swift": "swift test"
+  }
+}

@@ -1,0 +1,123 @@
+{
+  "timestamps": [
+    { "seconds": 0, "text": "0:00" },
+    { "seconds": 9.9, "text": "0:09" },
+    { "seconds": 65, "text": "1:05" },
+    { "seconds": 3599, "text": "59:59" },
+    { "seconds": 3600, "text": "1:00:00" },
+    { "seconds": 3930.7, "text": "1:05:30" },
+    { "seconds": -4, "text": "0:00" }
+  ],
+  "tracklists": [
+    {
+      "name": "no samples give an empty tracklist",
+      "samples": [],
+      "expected": []
+    },
+    {
+      "name": "repeated hits become one song",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 },
+        { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 3 }]
+    },
+    {
+      "name": "samples are sorted by time first",
+      "samples": [
+        { "time": 70, "artist": "B", "title": "Two", "matchOffset": 0 },
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 100, "artist": "B", "title": "Two", "matchOffset": 30 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2 },
+        { "artist": "B", "title": "Two", "start": 70, "first": 70, "last": 100, "hits": 2 }
+      ]
+    },
+    {
+      "name": "releases that differ in case and spacing are the same song",
+      "samples": [
+        { "time": 10, "artist": "Some Artist", "title": "Song", "matchOffset": 0 },
+        { "time": 40, "artist": "some  ARTIST", "title": "SONG", "matchOffset": 30 }
+      ],
+      "expected": [{ "artist": "Some Artist", "title": "Song", "start": 10, "first": 10, "last": 40, "hits": 2 }]
+    },
+    {
+      "name": "the start is back-dated by the match offset",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 70, "artist": "B", "title": "Two", "matchOffset": 20 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1 },
+        { "artist": "B", "title": "Two", "start": 50, "first": 70, "last": 70, "hits": 1 }
+      ]
+    },
+    {
+      "name": "back-dating stops at the previous hit and at zero",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 90 },
+        { "time": 40, "artist": "B", "title": "Two", "matchOffset": 90 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 0, "first": 10, "last": 10, "hits": 1 },
+        { "artist": "B", "title": "Two", "start": 10, "first": 40, "last": 40, "hits": 1 }
+      ]
+    },
+    {
+      "name": "a negative match offset does not move the start later",
+      "samples": [{ "time": 40, "artist": "A", "title": "One", "matchOffset": -5 }],
+      "expected": [{ "artist": "A", "title": "One", "start": 40, "first": 40, "last": 40, "hits": 1 }]
+    },
+    {
+      "name": "a one-off hit inside another song is dropped",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "X", "title": "Wrong", "matchOffset": 0 },
+        { "time": 70, "artist": "A", "title": "One", "matchOffset": 60 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 10, "first": 10, "last": 70, "hits": 2 }]
+    },
+    {
+      "name": "a one-off hit between two songs is kept",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 30 },
+        { "time": 70, "artist": "X", "title": "Short", "matchOffset": 0 },
+        { "time": 100, "artist": "B", "title": "Two", "matchOffset": 0 },
+        { "time": 130, "artist": "B", "title": "Two", "matchOffset": 30 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 40, "hits": 2 },
+        { "artist": "X", "title": "Short", "start": 70, "first": 70, "last": 70, "hits": 1 },
+        { "artist": "B", "title": "Two", "start": 100, "first": 100, "last": 130, "hits": 2 }
+      ]
+    },
+    {
+      "name": "a song played again after three others is listed twice",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 0 },
+        { "time": 40, "artist": "B", "title": "Two", "matchOffset": 0 },
+        { "time": 70, "artist": "C", "title": "Three", "matchOffset": 0 },
+        { "time": 100, "artist": "D", "title": "Four", "matchOffset": 0 },
+        { "time": 130, "artist": "A", "title": "One", "matchOffset": 0 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1 },
+        { "artist": "B", "title": "Two", "start": 40, "first": 40, "last": 40, "hits": 1 },
+        { "artist": "C", "title": "Three", "start": 70, "first": 70, "last": 70, "hits": 1 },
+        { "artist": "D", "title": "Four", "start": 100, "first": 100, "last": 100, "hits": 1 },
+        { "artist": "A", "title": "One", "start": 130, "first": 130, "last": 130, "hits": 1 }
+      ]
+    }
+  ],
+  "text": {
+    "samples": [
+      { "time": 65, "artist": "A", "title": "One", "matchOffset": 0 },
+      { "time": 3930, "artist": "", "title": "Untitled", "matchOffset": 0 }
+    ],
+    "expected": "1:05 A - One\n1:05:30 Untitled"
+  }
+}

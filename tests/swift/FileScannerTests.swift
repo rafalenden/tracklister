@@ -1,0 +1,92 @@
+import AVFoundation
+import XCTest
+@testable import FileScanning
+
+/// The cases in tests/fixtures/tracklist.json also run against the web
+/// extension in tests/js, because both must build the same tracklist.
+private struct Fixtures: Decodable {
+    struct Timestamp: Decodable { var seconds: Double, text: String }
+    struct Sample: Decodable {
+        var time: Double, artist: String, title: String, matchOffset: Double
+        var match: SampleMatch { SampleMatch(time: time, title: title, artist: artist, matchOffset: matchOffset) }
+    }
+    struct Entry: Decodable, Equatable { var artist: String, title: String, start: Double, first: Double, last: Double, hits: Int }
+    struct Tracklist: Decodable { var name: String, samples: [Sample], expected: [Entry] }
+    struct Text: Decodable { var samples: [Sample], expected: String }
+    var timestamps: [Timestamp], tracklists: [Tracklist], text: Text
+
+    static func load() throws -> Fixtures {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../fixtures/tracklist.json")
+        return try JSONDecoder().decode(Fixtures.self, from: Data(contentsOf: file))
+    }
+}
+
+final class FileScannerTests: XCTestCase {
+
+    func testTimestamps() throws {
+        for item in try Fixtures.load().timestamps {
+            XCTAssertEqual(FileScanner.timestamp(item.seconds), item.text)
+        }
+    }
+
+    func testTracklists() throws {
+        for item in try Fixtures.load().tracklists {
+            let got = FileScanner.tracklist(from: item.samples.map(\.match)).map {
+                Fixtures.Entry(artist: $0.artist, title: $0.title, start: $0.start, first: $0.first, last: $0.last, hits: $0.hits)
+            }
+            XCTAssertEqual(got, item.expected, item.name)
+        }
+    }
+
+    func testCopiedText() throws {
+        let text = try Fixtures.load().text
+        XCTAssertEqual(FileScanner.text(for: FileScanner.tracklist(from: text.samples.map(\.match))), text.expected)
+    }
+
+    func testSongListedTwiceHasDistinctIDs() {
+        let samples = ["A", "B", "C", "D", "A"].enumerated().map { index, name in
+            SampleMatch(time: Double(index) * 30, title: name, artist: name, matchOffset: 0)
+        }
+        let ids = FileScanner.tracklist(from: samples).map(\.id)
+        XCTAssertEqual(ids.count, 5)
+        XCTAssertEqual(Set(ids).count, 5)
+    }
+
+    func testSampleTimesGoFromCoarseToFine() {
+        let times = FileScanner.sampleTimes(duration: 300)
+        XCTAssertEqual(times, [10, 130, 250, 70, 190, 40, 100, 160, 220, 280])
+    }
+
+    func testSampleTimesOfShortFiles() {
+        XCTAssertEqual(FileScanner.sampleTimes(duration: 16), [8])
+        XCTAssertEqual(FileScanner.sampleTimes(duration: 4), [])
+    }
+
+    func testDurationOfAudioFile() async throws {
+        let duration = try await FileScanner.duration(of: silence(seconds: 5))
+        XCTAssertEqual(duration, 5, accuracy: 0.05)
+    }
+
+    func testTooShortFileIsRefused() async throws {
+        let file = try silence(seconds: 1)
+        do {
+            _ = try await FileScanner.duration(of: file)
+            XCTFail("Expected an error")
+        } catch let error as ScanError {
+            XCTAssertTrue(error.fatal)
+            XCTAssertEqual(error.localizedDescription, "This file is too short to analyse.")
+        }
+    }
+
+    private func silence(seconds: Double) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let frames = AVAudioFrameCount(seconds * 44_100)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+        return url
+    }
+}
