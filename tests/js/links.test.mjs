@@ -44,12 +44,12 @@ describe('service links', () => {
 describe('preferences', () => {
   test('saved order and switches are applied; unknown services go, new ones are added', async () => {
     const storage = fakeStorage({
-      prefs: { services: [{ id: 'Tidal', on: true }, { id: 'Napster', on: true }, { id: 'Spotify', on: false }], collapsed: true, skipUncertain: true },
+      prefs: { services: [{ id: 'Tidal', on: true }, { id: 'Napster', on: true }, { id: 'Spotify', on: false }], flipped: true, skipUncertain: true },
     });
     const { prefs, serviceLinks, SERVICE_IDS } = await loadContent({ storage });
     assert.deepEqual(prefs.services.slice(0, 2), [{ id: 'Tidal', on: true }, { id: 'Spotify', on: false }]);
     assert.deepEqual(prefs.services.map((s) => s.id).sort(), [...SERVICE_IDS].sort());
-    assert.equal(prefs.collapsed, true);
+    assert.equal(prefs.flipped, true);
     assert.equal(prefs.skipUncertain, true);
     const ids = serviceLinks(match).map(([id]) => id);
     assert.equal(ids[0], 'Tidal');
@@ -59,6 +59,6 @@ describe('preferences', () => {
     const storage = { ...fakeStorage(), get: () => Promise.reject(new Error('no storage')) };
     const { prefs } = await loadContent({ storage });
     assert.ok(prefs.services.every((s) => s.on));
-    assert.equal(prefs.collapsed, false);
+    assert.equal(prefs.flipped, false);
   });
 });

@@ -25,7 +25,7 @@ const EXPORTS = [
   'CFG', 'prefs', 'ui', 'fmtTime', 'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage',
   'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'planSamples', 'sliceFor', 'buildTracklist', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
   'SERVICE_IDS', 'songLink', 'serviceLinks', 'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition',
-  'heroButton', 'sidebarTop', 'seekTo', 'toText', 'scan', 'onPage', 'linkifyTimestamps',
+  'heroButton', 'pageCover', 'standInPlace', 'turnPage', 'seekTo', 'toText', 'scan', 'onPage', 'linkifyTimestamps',
 ];
 
 // Everything content.js declares is private to its closure, so a line that

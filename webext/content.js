@@ -440,7 +440,7 @@
 
   // User preferences, shared by every SoundCloud page.
   const SERVICE_IDS = Object.keys(ICONS);
-  const prefs = { services: SERVICE_IDS.map((id) => ({ id, on: true })), collapsed: false, skipUncertain: false };
+  const prefs = { services: SERVICE_IDS.map((id) => ({ id, on: true })), flipped: false, skipUncertain: false };
 
   async function loadPrefs() {
     try {
@@ -449,7 +449,7 @@
       const known = (saved.services ?? []).filter((x) => SERVICE_IDS.includes(x?.id));
       const missing = SERVICE_IDS.filter((id) => !known.some((x) => x.id === id));
       prefs.services = [...known.map((x) => ({ id: x.id, on: x.on !== false })), ...missing.map((id) => ({ id, on: true }))];
-      prefs.collapsed = !!saved.collapsed;
+      prefs.flipped = !!saved.flipped;
       prefs.skipUncertain = !!saved.skipUncertain;
     } catch {
       // Keep the defaults.
@@ -500,25 +500,45 @@
 
   const STYLE = `
     :host { all: initial; }
+    /* Over the cover, which shows through until the panel is pointed at: blurred, so
+       that its details do not get in the way of the text. Then it opens down to the
+       player. */
     .panel {
-      position: fixed; right: 16px; bottom: var(--panel-bottom, 64px);
-      /* SoundCloud's own levels: content 100, menus 900, header 1000, player
-         1001, dialogs 2000; inside its frame: sidebars and dialogs 1200. Stay
-         above the content and below the rest. */
-      z-index: 850;
-      width: 400px; max-height: min(70vh, 640px); display: flex; flex-direction: column;
+      position: relative; display: flex; flex-direction: column; overflow: hidden;
       font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-      color: #f2f2f2; background: rgba(24,24,24,.96); border: 1px solid #3a3a3a;
-      border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.45); overflow: hidden;
+      color: #f2f2f2; background: rgba(20,20,20,.72); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      border-radius: 10px; pointer-events: auto; transition: height .2s ease, background-color .15s, clip-path .15s;
+      /* Without the corner that is folded over. */
+      clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--fold)), calc(100% - var(--fold)) 100%, 0 100%);
     }
-    .panel.collapsed { width: auto; }
-    /* In the page's sidebar, as one of its cards. */
-    .panel.docked {
-      position: relative; right: auto; bottom: auto; z-index: auto; width: auto;
-      background: #212121; border: 0; border-radius: 8px; box-shadow: none;
-    }
-    .panel.collapsed .body, .panel.collapsed .actions { display: none; }
-    header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; user-select: none; }
+    /* Turned over, so that the cover can be seen and clicked. */
+    .panel.flipped:not(.turning) { visibility: hidden; }
+    /* The folded corner: of the list, with the cover under it, or the other way round. */
+    :host { --fold: 34px; }
+    .flip { position: absolute; z-index: 1; right: 0; top: calc(var(--paper) - var(--fold)); width: var(--fold); height: var(--fold);
+      padding: 0; border-radius: 7px 0 10px; box-shadow: -3px -3px 5px rgba(0,0,0,.35);
+      transition: top .2s ease, width .15s, height .15s; pointer-events: auto; }
+    /* The back of the paper up to the crease, then its shadow on what is under it. */
+    .flip, .flip:hover { background: linear-gradient(135deg, #f4f4f4 10%, #d0d0d0 36%, #8a8a8a 50%, rgba(0,0,0,.6) 50%, transparent 78%); }
+    .flip.flipped { background-color: #2b2b2b; }
+    .flip:hover, .flip:hover ~ .panel { --fold: 46px; }
+    /* While the page turns, it has no folded corner: that grows back afterwards. */
+    .flip.turning, .flip.turning ~ .panel { --fold: 0px; }
+    .flip.turning { visibility: hidden; }
+    .panel.turning { transition: none; pointer-events: none; }
+    .page { display: none; position: absolute; z-index: 2; inset: 0 0 auto; border-radius: 10px; pointer-events: none; }
+    .flip.turning ~ .page { display: block; }
+    @media (prefers-reduced-motion: reduce) { .panel, .flip { transition: none; } }
+    .panel.open { background: #212121; }
+    :host([open]) { filter: drop-shadow(0 8px 15px rgba(0,0,0,.5)); }
+    .panel:not(.open) .bar { background: rgba(255,255,255,.12); }
+    .panel:not(.open) .row { border-top-color: rgba(255,255,255,.1); }
+    .panel:not(.open) .status, .panel:not(.open) .artist, .panel:not(.open) .gear, .panel:not(.open) .bpm { color: #e0e0e0; }
+    /* More room for songs. Messages keep their buttons: those are the way on. */
+    .panel:not(.open) .body:not(:has(.msg)) ~ .actions { display: none; }
+    /* Nothing to see until it is pointed at. */
+    .panel.brief:not(.open) :is(.body, .actions, .gear, .settings) { display: none; }
+    header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; user-select: none; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: #f50; flex: none; }
     .dot.busy { animation: pulse 1s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .25; } }
@@ -533,17 +553,18 @@
     button.primary:hover { background: #ff6a1f; }
     .bar { height: 2px; background: #333; }
     .bar > i { display: block; height: 100%; width: 0; background: #f50; transition: width .2s; }
-    .body { overflow-y: auto; }
+    .body, .settings { overflow-y: auto; overscroll-behavior: contain; }
     .msg { padding: 16px; color: #c8c8c8; }
     .msg.error { color: #ff8a80; }
-    .row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; border-top: 1px solid #2c2c2c; }
+    .row:hover { background: rgba(255,255,255,.05); }
     .row.current { background: rgba(255,85,0,.16); box-shadow: inset 3px 0 #f50; }
     .row.weak .song, .row.weak .artist, .row.weak .bpm, .row.weak .art img, .row.weak .art svg { opacity: .6; }
-    .art { position: relative; display: grid; place-items: center; flex: none; width: 60px; height: 60px; padding: 0;
+    .art { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0;
       border-radius: 4px; overflow: hidden; }
     .art, .art:hover { background: linear-gradient(135deg, #4a4a4a, #2b2b2b); }
     .time { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.7); color: #fff;
-      font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
+      font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
     .art:hover .time, .art:focus-visible .time { opacity: 1; }
     /* The badge follows the last word of the artist. After a very long one it has
        a place of its own, so that it is not cut off with the name. */
@@ -553,27 +574,28 @@
     .bpm { display: inline-block; flex: none; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.1); color: #c8c8c8;
       font-size: 10px; font-weight: 600; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .by > :empty { display: none; }
-    .art svg { width: 20px; height: 20px; fill: #8c8c8c; }
+    .art svg { width: 16px; height: 16px; fill: #8c8c8c; }
     .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    .meta { min-width: 0; flex: 1; }
-    .names { cursor: pointer; }
+    .meta { position: relative; min-width: 0; flex: 1; }
     .names { overflow-wrap: anywhere; }
     .song, .long .artist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-    .names:hover span { text-decoration: underline; }
     .links a { text-decoration: none; }
     .song { font-weight: 600; }
     .artist { color: #a0a0a0; }
-    .links { display: flex; flex-wrap: wrap; gap: 6px 9px; margin-top: 9px; }
-    .links a { display: inline-flex; color: #7a7a7a; overflow: visible; }
+    /* The services take the place of the artist while the song is pointed at, so
+       that they need no room of their own and nothing moves. All of them fit on one
+       line in the 320 pixels of the smaller cover. */
+    .links { position: absolute; left: -3px; bottom: 0; height: 18px; display: flex; align-items: center; opacity: 0; pointer-events: none; }
+    .row:is(:hover, :has(:focus-visible)) .links { opacity: 1; pointer-events: auto; }
+    .row:is(:hover, :has(:focus-visible)) .names:not(:has(+ .links:empty)) .by { visibility: hidden; }
+    /* No gaps in between: those would jump to the song. */
+    .links a { display: inline-flex; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
     .links a:hover { color: #f50; }
     .links svg { width: 14px; height: 14px; fill: currentColor; display: block; }
-    /* All services fit on one line in the sidebar's 336 pixels. */
-    .docked .links { gap: 6px 7px; }
     .gear { background: none; padding: 2px 4px; display: flex; color: #a0a0a0; }
     .gear:hover, .gear.on { background: none; color: #f50; }
     .gear svg { width: 15px; height: 15px; fill: currentColor; display: block; }
-    .panel.collapsed .gear, .panel.collapsed .settings { display: none; }
-    .settings { display: none; overflow-y: auto; padding: 6px 0; }
+    .settings { display: none; padding: 6px 0; }
     .panel.configuring .settings { display: block; }
     .panel.configuring .body, .panel.configuring .actions { display: none; }
     .settings h4 { margin: 10px 16px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
@@ -588,13 +610,19 @@
     .svc.dragging .grip { cursor: grabbing; }
     .svc input { accent-color: #f50; margin: 0; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
-    .actions { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
+    .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
+    .actions:empty { display: none; }
   `;
 
-  // For the page itself, below the panel in the sidebar. SoundCloud's tabs over
-  // the list of fans stick to the top without a background, so the list showed
-  // through them; they scroll along with it instead.
-  const PAGE_STYLE = ':has(tracklister-panel) ~ * .MuiTabs-root { position: static; }';
+  // For the page itself while the panel is over its cover. The panel is placed
+  // relative to the part of the page that it is in. SoundCloud's tabs over the
+  // list of fans stick to the top without a background, so the list showed through
+  // them; they scroll along with it instead. Their z-index, above all else in the
+  // page, has to go too: in a flex box it counts for static elements.
+  const PAGE_STYLE = `
+    :is(main, #content):has(> tracklister-panel) { position: relative; }
+    main:has(> tracklister-panel) .MuiTabs-root { position: static; z-index: auto; }
+  `;
 
   // Signed-in users get the track page, with its Edit Track sidebar, inside an
   // iframe of SoundCloud's own. Returns that frame while it is on show.
@@ -605,30 +633,92 @@
     return doc?.readyState === 'complete' && doc.querySelector('main') ? frame : null;
   }
 
-  // What the panel goes in front of in the page's sidebar: the artist's card, or
-  // whatever comes first for signed-out users, whose sidebar has no such card.
-  // Null if the sidebar is hidden (narrow window), undefined if there is none
-  // (yet: the page may still be loading).
-  function sidebarTop(doc) {
-    const shown = (node) => node?.getBoundingClientRect().width > 0;
-    const classic = doc.querySelector('.l-sidebar-right');
-    if (classic) {
-      const first = [...classic.children].find((x) => x.localName !== 'tracklister-panel');
-      return first && !shown(classic) ? null : first;
+  // What is around the heading of the track page that is on show, from the inside
+  // out, up to the whole block at the top of the page. Class names in the frame of
+  // signed-in users are generated, so this is how to find anything there.
+  function aroundHeading(doc) {
+    const heading = [...doc.querySelectorAll('main h1')].find((node) => node.getBoundingClientRect().width > 0);
+    const boxes = [];
+    for (let box = heading?.parentElement; box && box.localName !== 'main'; box = box.parentElement) {
+      if (box.getBoundingClientRect().height > 700) break;
+      boxes.push(box);
     }
-    // Class names in the frame are generated, so the card is told by its link to
-    // the artist's followers and by being what gives that link a background.
-    const followers = `/${location.pathname.split('/')[1]}/followers`.toLowerCase();
-    const links = [...doc.querySelectorAll('main a[href*="/followers"]')].filter((a) =>
-      a.pathname.toLowerCase().endsWith(followers)
-    );
-    const link = links.find(shown);
-    if (links.length && !link) return null;
-    for (let box = link; box && box.localName !== 'main'; box = box.parentElement) {
-      const color = doc.defaultView.getComputedStyle(box).backgroundColor;
-      if (color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return box;
+    return boxes;
+  }
+
+  // The track's cover on the page, if it is on show and large enough to hold the
+  // panel: the large square image around the heading. It has a name on the classic
+  // page, which signed-out users have.
+  function pageCover(doc) {
+    const fits = (node) => {
+      const { width, height } = node.getBoundingClientRect();
+      return width >= 240 && Math.abs(width - height) < 3;
+    };
+    const classic = doc.querySelector('#content .fullHero__artwork');
+    if (classic) return fits(classic) ? classic : null;
+    for (const box of aroundHeading(doc)) {
+      const cover = [...box.querySelectorAll('img')].find(fits);
+      if (cover) return cover;
     }
-    return undefined;
+    return null;
+  }
+
+  // Where a stand-in goes on a page without a cover, such as one with a wide
+  // banner: at the end of the row that the cover is otherwise in, or on top of the
+  // classic page's sidebar. Narrow windows have no room for one.
+  function standInPlace(doc) {
+    const view = doc.defaultView;
+    if (view.innerWidth < 768) return null;
+    const sidebar = doc.querySelector('#content .l-sidebar-right');
+    if (sidebar) return sidebar.getBoundingClientRect().width > 0 ? sidebar : null;
+    const isRow = (box) => {
+      const { display, flexDirection } = view.getComputedStyle(box);
+      return display === 'flex' && flexDirection === 'row';
+    };
+    return aroundHeading(doc).findLast(isRow) ?? null;
+  }
+
+  // How far down the document with the track page can be seen: to SoundCloud's
+  // player.
+  function viewBottom(frame) {
+    const player = document.querySelector('.playControls');
+    const shown = player?.offsetHeight > 0 && getComputedStyle(player).visibility !== 'hidden';
+    const outer = frame ? frame.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+    return Math.min(outer.bottom, shown ? player.getBoundingClientRect().top : innerHeight) - outer.top;
+  }
+
+  // A page of the given size that is being turned by its bottom right corner, from
+  // folded over by `fold` (at 0) until it is gone (at 1). The crease moves to the
+  // left and stands up on the way, like in a book. Returns clip paths for what
+  // still lies flat and for what has been uncovered, and the back of the paper with
+  // its shadow: where that is, and what it looks like.
+  function turnPage(width, height, fold, progress) {
+    const angle = ((45 + 35 * progress) * Math.PI) / 180;
+    const foot = width - fold - progress * (width - fold + height / Math.tan(angle));
+    // How far a point is past the crease, along the direction that it faces.
+    const [nx, ny] = [Math.sin(angle), Math.cos(angle)];
+    const past = ([x, y]) => (x - foot) * nx + (y - height) * ny;
+    const corners = [[0, 0], [width, 0], [width, height], [0, height]];
+    const part = (side) =>
+      corners.flatMap((a, i) => {
+        const b = corners[(i + 1) % 4];
+        const [from, to] = [past(a) * side, past(b) * side];
+        const cross = from * to < 0 ? [a.map((v, k) => v + ((b[k] - v) * from) / (from - to))] : [];
+        return from >= 0 ? [a, ...cross] : cross;
+      });
+    const path = (points) => `M${points.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L') || '0 0'}Z`;
+    const uncovered = part(1);
+    const back = uncovered.map((p) => [p[0] - 2 * past(p) * nx, p[1] - 2 * past(p) * ny]);
+    // The gradient runs across the crease, which is this far from where it starts.
+    const crease = (width * nx + height * ny) / 2 - past([width / 2, height / 2]);
+    const depth = Math.min(past([width, height]), 120);
+    const at = (x) => `${(crease + x * depth).toFixed(1)}px`;
+    return {
+      flat: `path("${path(part(-1))}")`,
+      uncovered: `path("${path(uncovered)}")`,
+      back: `path("${path(back)}${path(uncovered)}")`,
+      paper: `linear-gradient(${(180 - (angle * 180) / Math.PI).toFixed(1)}deg, #a6a6a6 ${at(-2.5)}, #f4f4f4 ${at(-0.8)}, #d0d0d0 ${at(-0.3)}, #8a8a8a ${at(0)}, rgba(0,0,0,.6) ${at(0)}, transparent ${at(0.55)})`,
+    };
   }
 
   // The panel can live in either document, and the clipboard belongs to the
@@ -637,16 +727,19 @@
 
   const ui = (() => {
     let host, root, els;
-    // Since when the page has had no sidebar on show, and whether the panel
-    // floats because of that.
+    // The cover the panel is over, and since when the page has had none on show.
+    let cover = null;
     let missingSince = null;
-    let floating = false;
+    // The cover made for a page that has none.
+    let standIn = null;
+    // Whether the panel is being pointed at, for long enough to open.
+    let pointed = false;
+    // Whether the panel is being turned over.
+    let turning = false;
 
     const GEAR =
       'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
     const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
-    // Whether header clicks update the saved open/closed preference.
-    let rememberCollapse = true;
 
     const icon = (d) => {
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -778,77 +871,205 @@
       const actions = el('div', 'actions');
       const settings = el('div', 'settings');
       panel.append(header, bar, settings, body, actions);
-      root.append(panel);
-      header.addEventListener('click', () => {
-        const collapsed = panel.classList.toggle('collapsed');
-        if (collapsed) {
-          // Settings do not stay open behind a collapsed panel.
-          panel.classList.remove('configuring');
-          gear.classList.remove('on');
-        }
-        if (rememberCollapse) {
-          prefs.collapsed = collapsed;
-          savePrefs();
-        }
-      });
-      gear.addEventListener('click', (e) => {
-        e.stopPropagation();
+      // Turns the panel over to show the cover, and back. It comes first, so that
+      // pointing at it can fold the corner of the panel further.
+      const flip = el('button', 'flip');
+      const page = el('div', 'page');
+      const showFlip = (flipped) => {
+        panel.classList.toggle('flipped', flipped);
+        flip.classList.toggle('flipped', flipped);
+        flip.title = flipped ? 'Show tracklist' : 'Show cover';
+        flip.setAttribute('aria-label', flip.title);
+      };
+      turning = false;
+      showFlip(prefs.flipped);
+      // The page on top is turned: the panel, or the cover with the panel under it.
+      const turn = () => {
+        if (turning) return;
+        const toCover = !panel.classList.contains('flipped');
+        prefs.flipped = toCover;
+        savePrefs();
+        const done = () => {
+          turning = false;
+          pointed = false;
+          showFlip(toCover);
+          panel.classList.remove('turning');
+          panel.style.clipPath = '';
+          fit();
+          // Lets the corner fold over again from nothing.
+          flip.getBoundingClientRect();
+          flip.classList.remove('turning');
+        };
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+        const fold = flip.offsetWidth;
+        const width = panel.offsetWidth;
+        const height = toCover ? panel.offsetHeight : cover.getBoundingClientRect().height;
+        page.style.height = `${height}px`;
+        turning = true;
+        let start = null;
+        const frame = (now) => {
+          if (!turning || !page.isConnected) return;
+          start ??= now;
+          const t = Math.min(1, (now - start) / 700);
+          if (t === 1) return done();
+          const look = turnPage(width, height, fold, t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2);
+          panel.style.clipPath = toCover ? look.flat : look.uncovered;
+          page.style.clipPath = look.back;
+          page.style.background = look.paper;
+          panel.classList.add('turning');
+          flip.classList.add('turning');
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      };
+      flip.addEventListener('click', turn);
+      root.append(flip, panel, page);
+      gear.addEventListener('click', () => {
         const on = panel.classList.toggle('configuring');
         gear.classList.toggle('on', on);
         if (on) renderSettings();
       });
-      els = { panel, dot, status, fill, body, actions, settings };
+      els = { panel, flip, header, bar, dot, status, fill, body, actions, settings };
+      for (const type of ['mouseleave', 'focusin', 'focusout']) panel.addEventListener(type, () => fit());
+      flip.addEventListener('mouseleave', () => fit());
+      // The folded corner moves down as the panel opens. So that it does not run
+      // away from a pointer on its way there, opening takes a moment, and does not
+      // happen at all close to the corner.
+      let opening = null;
+      const open = () => {
+        clearTimeout(opening);
+        opening = null;
+        pointed = true;
+        fit();
+      };
+      const point = (e) => {
+        if (pointed) return;
+        const box = panel.getBoundingClientRect();
+        if (box.right - e.clientX < 70 && box.bottom - e.clientY < 70) {
+          clearTimeout(opening);
+          opening = null;
+        } else opening ??= setTimeout(open, 200);
+      };
+      // It can also turn up under a pointer that does not move.
+      panel.addEventListener('mouseover', point);
+      panel.addEventListener('mousemove', point);
+      panel.addEventListener('mouseleave', () => {
+        clearTimeout(opening);
+        opening = null;
+      });
+      panel.addEventListener('wheel', () => pointed || open(), { passive: true });
+      // Scrolling in the panel never scrolls the page: not at either end of the list,
+      // and not over what does not scroll at all.
+      panel.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        const list = [body, settings].find((x) => x.contains(e.target));
+        const left = !list ? 0 : e.deltaY < 0 ? list.scrollTop : list.scrollHeight - list.clientHeight - list.scrollTop;
+        if (left < 1) e.preventDefault();
+      }, { passive: false });
+      // Songs that come in and the settings change its height.
+      // What fit() changes itself must not count: it would call itself forever,
+      // which freezes the page.
+      const watcher = new MutationObserver(() => {
+        fit();
+        watcher.takeRecords();
+      });
+      watcher.observe(panel, { childList: true, subtree: true, attributeFilter: ['class'] });
       settle();
     }
 
-    // Keeps the panel at the top of the page's sidebar, also after SoundCloud
-    // redraws it. The scan starts before the sidebar is drawn, so the panel stays
-    // out of sight until then instead of jumping there from somewhere else.
-    // Without a sidebar it floats in the corner, in the same document
-    // as the track page: layers only stack within one document, so this is what
-    // lets SoundCloud's drawers slide over it while it stays above the page.
+    // A cover for a page without one, in a colour of the track's own.
+    function addStandIn(place) {
+      const classic = place.matches('.l-sidebar-right');
+      const hue = [...location.pathname].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7);
+      standIn = el('tracklister-cover');
+      standIn.style.cssText = `display: grid; place-items: center; box-sizing: border-box; flex: none; position: relative; z-index: 2; width: ${classic ? 320 : 336}px; height: ${classic ? 320 : 336}px; margin: ${classic ? '0 0 24px' : '0 0 0 auto'}; border-radius: 10px; background: linear-gradient(135deg, hsl(${hue} 45% 45%), hsl(${(hue + 50) % 360} 50% 22%));`;
+      const note = icon(NOTE);
+      note.style.cssText = 'width: 45%; height: 45%; fill: rgba(255,255,255,.35);';
+      standIn.append(note);
+      if (classic) place.prepend(standIn);
+      else place.append(standIn);
+      return standIn;
+    }
+
+    function removeStandIn() {
+      standIn?.remove();
+      standIn = null;
+    }
+
+    // Keeps the panel over the page's cover, also after SoundCloud redraws it. The
+    // scan starts before the cover is drawn, so the panel stays out of sight until
+    // then. A page without a cover gets a stand-in. Without room for that either, such
+    // as in a narrow window, the panel stays hidden.
     function settle() {
       if (!host) return;
       const frame = pageFrame();
       const home = frame?.contentDocument ?? document;
-      const next = sidebarTop(home);
-      if (next) {
-        missingSince = null;
-        floating = false;
-      } else if (!floating) {
-        missingSince ??= Date.now();
-        // A hidden sidebar only has to outlast a redraw. The frame of signed-in
-        // users can take long to load, and the sidebar comes with it.
+      let found = pageCover(home);
+      if (found) removeStandIn();
+      else if (standIn?.isConnected && standIn.ownerDocument === home && standIn.getBoundingClientRect().width > 0) found = standIn;
+      if (!found) {
+        removeStandIn();
+        // The frame of signed-in users can take long to load, and its cover comes
+        // with it. Once the rest of the page is there, that only has to outlast a redraw.
         const loading = !frame && document.querySelector('iframe.webiIframe:not(.sc-hidden)')?.offsetHeight > 0;
-        if (Date.now() - missingSince < (next === null ? 600 : loading ? 20000 : 5000)) return;
-        floating = true;
+        const place = loading ? null : standInPlace(home);
+        missingSince = place ? missingSince ?? Date.now() : null;
+        if (place && Date.now() - missingSince >= 600) found = addStandIn(place);
       }
-      const parent = next?.parentElement ?? home.documentElement;
-      if (host.parentNode !== parent || (next && host.nextElementSibling !== next)) {
+      cover = found;
+      if (!cover) {
+        host.style.cssText = 'display: none;';
+        host.dataset.style = '';
+        return;
+      }
+      missingSince = null;
+      const parent = cover.closest('main, #content');
+      if (host.parentNode !== parent) {
         const scroll = els.body.scrollTop;
-        parent.insertBefore(host, next ?? null);
+        parent.append(host);
         els.body.scrollTop = scroll;
       }
-      els.panel.classList.toggle('docked', !!next);
-      // The classic sidebar leaves no gaps between its parts.
-      host.style.cssText = next ? `display: block; flex: none;${frame ? '' : ' margin-bottom: 16px;'}` : '';
-      if (next) return;
-      let bottom = 64;
-      if (frame) {
-        // The frame may reach below the player bar or stop right above it.
-        const player = document.querySelector('.playControls');
-        const shown = player?.offsetHeight && getComputedStyle(player).visibility !== 'hidden';
-        const limit = shown ? Math.min(innerHeight, player.getBoundingClientRect().top) : innerHeight;
-        bottom = 16 + Math.max(0, frame.getBoundingClientRect().bottom - limit);
+      // SoundCloud's own levels: content 100, menus 900, header 1000, player 1001,
+      // dialogs 2000. In the frame it goes above anything in the page (tabs have 1300),
+      // but not above SoundCloud's drawers: the page as a whole is below those.
+      const at = cover.getBoundingClientRect();
+      const around = parent.getBoundingClientRect();
+      const style = `display: block; position: absolute; z-index: ${frame ? 1301 : 850}; top: ${(at.top - around.top).toFixed(1)}px; left: ${(at.left - around.left).toFixed(1)}px; width: ${at.width.toFixed(1)}px; height: ${at.height.toFixed(1)}px; pointer-events: none;`;
+      if (host.dataset.style !== style) {
+        host.dataset.style = style;
+        host.style.cssText = style;
       }
-      els.panel.style.setProperty('--panel-bottom', `${Math.round(bottom)}px`);
+      fit();
+    }
+
+    // The panel is as large as the cover. While pointed at (or used with the keyboard)
+    // it may reach down to the player, as far as its songs need.
+    function fit() {
+      // It keeps its size while it is turned over.
+      if (turning || !cover) return;
+      const { panel, flip, header, bar, body, settings, actions } = els;
+      pointed &&= panel.matches(':hover') || flip.matches(':hover');
+      const open = pointed || !!panel.querySelector(':focus-visible');
+      const closing = panel.classList.contains('open') && !open;
+      panel.classList.toggle('open', open);
+      host.toggleAttribute('open', open);
+      const at = cover.getBoundingClientRect();
+      const room = open ? Math.max(at.height, viewBottom(pageFrame()) - 16 - at.top) : at.height;
+      const content = header.offsetHeight + bar.offsetHeight + body.scrollHeight + settings.scrollHeight + actions.offsetHeight;
+      const least = panel.classList.contains('brief') && !open ? 0 : at.height;
+      const height = `${Math.round(Math.max(least, Math.min(room, content + 1)))}px`;
+      panel.style.height = height;
+      flip.style.setProperty('--paper', panel.classList.contains('flipped') ? `${at.height}px` : height);
+      // Back to the song playing now, once the panel has its small size again.
+      if (closing) setTimeout(revealCurrent, 250);
     }
 
     function unmount() {
       host?.remove();
       host = null;
+      removeStandIn();
+      cover = null;
       missingSince = null;
-      floating = false;
       rows?.clear();
       currentRow = null;
     }
@@ -886,20 +1107,26 @@
     let seekHandler = () => {};
 
     function createRow(e) {
+      // All of it jumps to the song, except for the services.
       const row = el('div', 'row');
-      const seek = () => seekHandler(Number(row.dataset.start));
+      row.addEventListener('click', (event) => {
+        if (!event.target.closest('.links > *')) seekHandler(Number(row.dataset.start));
+      });
       const bpm = el('div', 'bpm');
+      const song = el('span', 'song', e.match.title || 'Unknown title');
+      const artist = el('span', 'artist', e.match.artist || '');
       const setTempo = (tempo) => {
         const label = tempo ? `${Math.round(tempo.own)} BPM` : '';
         if (bpm.textContent !== label) bpm.textContent = label;
-        bpm.title = tempo ? `${tempo.exact ? '' : 'About '}${tempo.own.toFixed(1)} BPM, played here at ${tempo.played.toFixed(1)}` : '';
+        const exactly = tempo && `${tempo.exact ? '' : 'About '}${tempo.own.toFixed(1)} BPM, played here at ${tempo.played.toFixed(1)}`;
+        // In full, also what is cut off after two lines or behind the services.
+        song.title = [e.match.title, e.match.artist, exactly].filter(Boolean).join('\n');
       };
       // A note stands in for the cover until it has loaded, or for good when
       // there is none. (Safari outlines an image that has nothing to show.)
       const art = el('button', 'art');
       const time = el('span', 'time');
       art.append(icon(NOTE), time);
-      art.addEventListener('click', seek);
       const setTime = (label) => {
         if (time.textContent === label) return;
         time.textContent = label;
@@ -922,19 +1149,10 @@
       };
       setArt(e.match.artworkURL);
       const meta = el('div', 'meta');
-      // Title and artist act as one target: hovering either underlines both,
-      // clicking jumps to the song, like its cover.
       const names = el('div', 'names');
-      names.setAttribute('role', 'button');
-      const song = el('span', 'song', e.match.title || 'Unknown title');
-      const artist = el('span', 'artist', e.match.artist || '');
-      // Names that are cut off after two lines can be read in full here.
-      song.title = song.textContent;
-      artist.title = artist.textContent;
       const by = el('div', artist.textContent.length > 45 ? 'by long' : 'by');
       by.append(artist, bpm);
       names.append(song, by);
-      names.addEventListener('click', seek);
       meta.append(names);
       const links = el('div', 'links');
       const renderLinks = () => {
@@ -1023,21 +1241,24 @@
       currentRow = match;
       if (!match) return;
       match.classList.add('current');
-      const top = match.offsetTop - els.body.offsetTop;
+      revealCurrent();
+    }
+
+    function revealCurrent() {
+      if (!host?.isConnected || !currentRow) return;
+      const top = currentRow.offsetTop - els.body.offsetTop;
       els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior: 'smooth' });
     }
 
-    // `remember` is false on pages where the panel is forced shut, so opening
-    // it there does not change the saved preference.
-    const collapse = (on, remember = true) => {
+    // Shows only the header, until the panel is pointed at.
+    const brief = (on) => {
       mount();
-      rememberCollapse = remember;
-      els.panel.classList.toggle('collapsed', on);
+      els.panel.classList.toggle('brief', on);
     };
 
     const expandStatus = (on) => els?.status.classList.toggle('wrap', on);
 
-    return { settle, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, collapse, highlight };
+    return { settle, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, brief, highlight };
   })();
 
   // ------------------------------------------------------------------ seek
@@ -1803,14 +2024,18 @@
     current = { track, clientId: clientIdFromPage(hydration) };
 
     if (track.duration / 1000 >= CFG.autoMinDuration) {
-      ui.collapse(prefs.collapsed);
+      ui.brief(false);
       scan(track);
     } else {
       // Probably a single song: stay out of the way unless asked.
       ui.setStatus('single track');
       ui.showMessage('This looks like a single track, not a set.');
-      ui.setActions([{ label: 'Identify anyway', primary: true, onClick: () => scan(track) }]);
-      ui.collapse(true, false);
+      const identify = () => {
+        ui.brief(false);
+        scan(track);
+      };
+      ui.setActions([{ label: 'Identify anyway', primary: true, onClick: identify }]);
+      ui.brief(true);
     }
   }
 
