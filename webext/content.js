@@ -528,9 +528,14 @@
     .panel.turning { transition: none; pointer-events: none; }
     .page { display: none; position: absolute; z-index: 2; inset: 0 0 auto; border-radius: 10px; pointer-events: none; }
     .flip.turning ~ .page { display: block; }
-    @media (prefers-reduced-motion: reduce) { .panel, .flip { transition: none; } }
     .panel.open { background: #212121; }
-    :host([open]) { filter: drop-shadow(0 8px 15px rgba(0,0,0,.5)); }
+    /* The shadow of the open panel, which would cut off its own. As a filter around the
+       panel it would turn off the blur at once, and the bare cover would flash up. */
+    .shade { position: absolute; inset: 0 0 auto; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.5);
+      opacity: 0; pointer-events: none; transition: height .2s ease, opacity .15s; }
+    .shade.open { opacity: 1; }
+    .flip.turning ~ .shade { display: none; }
+    @media (prefers-reduced-motion: reduce) { .panel, .flip, .shade { transition: none; } }
     .panel:not(.open) .bar { background: rgba(255,255,255,.12); }
     .panel:not(.open) .row { border-top-color: rgba(255,255,255,.1); }
     .panel:not(.open) .status, .panel:not(.open) .artist, .panel:not(.open) .gear, .panel:not(.open) .bpm { color: #e0e0e0; }
@@ -875,6 +880,7 @@
       // pointing at it can fold the corner of the panel further.
       const flip = el('button', 'flip');
       const page = el('div', 'page');
+      const shade = el('div', 'shade');
       const showFlip = (flipped) => {
         panel.classList.toggle('flipped', flipped);
         flip.classList.toggle('flipped', flipped);
@@ -923,13 +929,13 @@
         requestAnimationFrame(frame);
       };
       flip.addEventListener('click', turn);
-      root.append(flip, panel, page);
+      root.append(flip, shade, panel, page);
       gear.addEventListener('click', () => {
         const on = panel.classList.toggle('configuring');
         gear.classList.toggle('on', on);
         if (on) renderSettings();
       });
-      els = { panel, flip, header, bar, dot, status, fill, body, actions, settings };
+      els = { panel, flip, shade, header, bar, dot, status, fill, body, actions, settings };
       for (const type of ['mouseleave', 'focusin', 'focusout']) panel.addEventListener(type, () => fit());
       flip.addEventListener('mouseleave', () => fit());
       // The folded corner moves down as the panel opens. So that it does not run
@@ -1047,18 +1053,19 @@
     function fit() {
       // It keeps its size while it is turned over.
       if (turning || !cover) return;
-      const { panel, flip, header, bar, body, settings, actions } = els;
+      const { panel, flip, shade, header, bar, body, settings, actions } = els;
       pointed &&= panel.matches(':hover') || flip.matches(':hover');
       const open = pointed || !!panel.querySelector(':focus-visible');
       const closing = panel.classList.contains('open') && !open;
       panel.classList.toggle('open', open);
-      host.toggleAttribute('open', open);
+      shade.classList.toggle('open', open);
       const at = cover.getBoundingClientRect();
       const room = open ? Math.max(at.height, viewBottom(pageFrame()) - 16 - at.top) : at.height;
       const content = header.offsetHeight + bar.offsetHeight + body.scrollHeight + settings.scrollHeight + actions.offsetHeight;
       const least = panel.classList.contains('brief') && !open ? 0 : at.height;
       const height = `${Math.round(Math.max(least, Math.min(room, content + 1)))}px`;
       panel.style.height = height;
+      shade.style.height = height;
       flip.style.setProperty('--paper', panel.classList.contains('flipped') ? `${at.height}px` : height);
       // Back to the song playing now, once the panel has its small size again.
       if (closing) setTimeout(revealCurrent, 250);
@@ -1184,8 +1191,8 @@
       mount();
       seekHandler = onSeek;
       if (!entries.length) {
-        clearRows();
-        els.body.replaceChildren(el('div', 'msg', emptyText));
+        // Left alone while it stays the same, as it may be under the pointer.
+        if (els.body.querySelector(':scope > .msg')?.textContent !== emptyText) showMessage(emptyText);
         return;
       }
       els.body.querySelector(':scope > .msg')?.remove();
