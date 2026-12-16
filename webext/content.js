@@ -512,8 +512,13 @@
       border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.45); overflow: hidden;
     }
     .panel.collapsed { width: auto; }
+    /* In the page's sidebar, as one of its cards. */
+    .panel.docked {
+      position: relative; right: auto; bottom: auto; z-index: auto; width: auto;
+      background: #212121; border: 0; border-radius: 8px; box-shadow: none;
+    }
     .panel.collapsed .body, .panel.collapsed .actions { display: none; }
-    header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; user-select: none; }
+    header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; user-select: none; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: #f50; flex: none; }
     .dot.busy { animation: pulse 1s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .25; } }
@@ -529,31 +534,41 @@
     .bar { height: 2px; background: #333; }
     .bar > i { display: block; height: 100%; width: 0; background: #f50; transition: width .2s; }
     .body { overflow-y: auto; }
-    .msg { padding: 12px; color: #c8c8c8; }
+    .msg { padding: 16px; color: #c8c8c8; }
     .msg.error { color: #ff8a80; }
-    .row { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-top: 1px solid #2c2c2c; }
+    .row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
     .row.current { background: rgba(255,85,0,.16); box-shadow: inset 3px 0 #f50; }
-    .row.weak .song, .row.weak .artist, .row.weak .art, .row.weak .bpm { opacity: .6; }
-    .when { flex: none; min-width: 60px; text-align: center; }
-    .bpm { margin-top: 5px; font-size: 11px; white-space: nowrap; color: #a0a0a0; font-variant-numeric: tabular-nums; }
-    .time { font-variant-numeric: tabular-nums; width: 100%; text-align: center; padding: 3px 6px; }
-    .art { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 4px;
-      background: linear-gradient(135deg, #4a4a4a, #2b2b2b); overflow: hidden; flex: none; }
+    .row.weak .song, .row.weak .artist, .row.weak .bpm, .row.weak .art img, .row.weak .art svg { opacity: .6; }
+    .art { position: relative; display: grid; place-items: center; flex: none; width: 60px; height: 60px; padding: 0;
+      border-radius: 4px; overflow: hidden; }
+    .art, .art:hover { background: linear-gradient(135deg, #4a4a4a, #2b2b2b); }
+    .time { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.7); color: #fff;
+      font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
+    .art:hover .time, .art:focus-visible .time { opacity: 1; }
+    /* The badge follows the last word of the artist. After a very long one it has
+       a place of its own, so that it is not cut off with the name. */
+    .by { margin-top: 2px; }
+    .by .artist { margin-right: 8px; }
+    .by.long { display: flex; align-items: flex-end; }
+    .bpm { display: inline-block; flex: none; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.1); color: #c8c8c8;
+      font-size: 10px; font-weight: 600; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .by > :empty { display: none; }
     .art svg { width: 20px; height: 20px; fill: #8c8c8c; }
     .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .meta { min-width: 0; flex: 1; }
     .names { cursor: pointer; }
-    .names span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .names { overflow-wrap: anywhere; }
+    .song, .long .artist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     .names:hover span { text-decoration: underline; }
     .links a { text-decoration: none; }
     .song { font-weight: 600; }
     .artist { color: #a0a0a0; }
-    .links { display: flex; flex-wrap: wrap; gap: 4px 9px; margin-top: 5px; }
-    .links a { display: inline-flex; color: #8f8f8f; overflow: visible; }
+    .links { display: flex; flex-wrap: wrap; gap: 6px 9px; margin-top: 9px; }
+    .links a { display: inline-flex; color: #7a7a7a; overflow: visible; }
     .links a:hover { color: #f50; }
-    .links svg { width: 15px; height: 15px; fill: currentColor; display: block; }
-    .row { align-items: flex-start; }
-    .artlink { flex: none; display: block; }
+    .links svg { width: 14px; height: 14px; fill: currentColor; display: block; }
+    /* All services fit on one line in the sidebar's 336 pixels. */
+    .docked .links { gap: 6px 7px; }
     .gear { background: none; padding: 2px 4px; display: flex; color: #a0a0a0; }
     .gear:hover, .gear.on { background: none; color: #f50; }
     .gear svg { width: 15px; height: 15px; fill: currentColor; display: block; }
@@ -561,8 +576,8 @@
     .settings { display: none; overflow-y: auto; padding: 6px 0; }
     .panel.configuring .settings { display: block; }
     .panel.configuring .body, .panel.configuring .actions { display: none; }
-    .settings h4 { margin: 10px 12px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
-    .svc { display: flex; align-items: center; padding: 0 6px 0 12px; }
+    .settings h4 { margin: 10px 16px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
+    .svc { display: flex; align-items: center; padding: 0 10px 0 16px; }
     .svc.dragging { background: #2e2e2e; }
     .svc .toggle { display: flex; align-items: center; gap: 8px; flex: 1; padding: 5px 0; cursor: pointer; }
     .svc.off .name, .svc.off .toggle svg { opacity: .4; }
@@ -573,8 +588,13 @@
     .svc.dragging .grip { cursor: grabbing; }
     .svc input { accent-color: #f50; margin: 0; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
-    .actions { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid #2c2c2c; }
+    .actions { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
   `;
+
+  // For the page itself, below the panel in the sidebar. SoundCloud's tabs over
+  // the list of fans stick to the top without a background, so the list showed
+  // through them; they scroll along with it instead.
+  const PAGE_STYLE = ':has(tracklister-panel) ~ * .MuiTabs-root { position: static; }';
 
   // Signed-in users get the track page, with its Edit Track sidebar, inside an
   // iframe of SoundCloud's own. Returns that frame while it is on show.
@@ -585,12 +605,42 @@
     return doc?.readyState === 'complete' && doc.querySelector('main') ? frame : null;
   }
 
+  // What the panel goes in front of in the page's sidebar: the artist's card, or
+  // whatever comes first for signed-out users, whose sidebar has no such card.
+  // Null if the sidebar is hidden (narrow window), undefined if there is none
+  // (yet: the page may still be loading).
+  function sidebarTop(doc) {
+    const shown = (node) => node?.getBoundingClientRect().width > 0;
+    const classic = doc.querySelector('.l-sidebar-right');
+    if (classic) {
+      const first = [...classic.children].find((x) => x.localName !== 'tracklister-panel');
+      return first && !shown(classic) ? null : first;
+    }
+    // Class names in the frame are generated, so the card is told by its link to
+    // the artist's followers and by being what gives that link a background.
+    const followers = `/${location.pathname.split('/')[1]}/followers`.toLowerCase();
+    const links = [...doc.querySelectorAll('main a[href*="/followers"]')].filter((a) =>
+      a.pathname.toLowerCase().endsWith(followers)
+    );
+    const link = links.find(shown);
+    if (links.length && !link) return null;
+    for (let box = link; box && box.localName !== 'main'; box = box.parentElement) {
+      const color = doc.defaultView.getComputedStyle(box).backgroundColor;
+      if (color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return box;
+    }
+    return undefined;
+  }
+
   // The panel can live in either document, and the clipboard belongs to the
   // one that was clicked.
   const copyText = (text, from) => (from.ownerDocument.defaultView ?? window).navigator.clipboard.writeText(text);
 
   const ui = (() => {
     let host, root, els;
+    // Since when the page has had no sidebar on show, and whether the panel
+    // floats because of that.
+    let missingSince = null;
+    let floating = false;
 
     const GEAR =
       'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
@@ -709,6 +759,8 @@
         return;
       }
       host = document.createElement('tracklister-panel');
+      // Outside the shadow root, so it counts for whatever document the panel is in.
+      host.append(el('style', null, PAGE_STYLE));
       root = host.attachShadow({ mode: 'closed' });
       root.append(el('style', null, STYLE));
       const panel = el('div', 'panel');
@@ -749,18 +801,38 @@
       settle();
     }
 
-    // Keeps the panel in the same document as the track page. Layers only
-    // stack within one document, so this is what lets SoundCloud's sidebars
-    // slide over the panel while it stays above the page.
+    // Keeps the panel at the top of the page's sidebar, also after SoundCloud
+    // redraws it. The scan starts before the sidebar is drawn, so the panel stays
+    // out of sight until then instead of jumping there from somewhere else.
+    // Without a sidebar it floats in the corner, in the same document
+    // as the track page: layers only stack within one document, so this is what
+    // lets SoundCloud's drawers slide over it while it stays above the page.
     function settle() {
       if (!host) return;
       const frame = pageFrame();
       const home = frame?.contentDocument ?? document;
-      if (host.ownerDocument !== home || !host.isConnected) {
+      const next = sidebarTop(home);
+      if (next) {
+        missingSince = null;
+        floating = false;
+      } else if (!floating) {
+        missingSince ??= Date.now();
+        // A hidden sidebar only has to outlast a redraw. The frame of signed-in
+        // users can take long to load, and the sidebar comes with it.
+        const loading = !frame && document.querySelector('iframe.webiIframe:not(.sc-hidden)')?.offsetHeight > 0;
+        if (Date.now() - missingSince < (next === null ? 600 : loading ? 20000 : 5000)) return;
+        floating = true;
+      }
+      const parent = next?.parentElement ?? home.documentElement;
+      if (host.parentNode !== parent || (next && host.nextElementSibling !== next)) {
         const scroll = els.body.scrollTop;
-        home.documentElement.append(host);
+        parent.insertBefore(host, next ?? null);
         els.body.scrollTop = scroll;
       }
+      els.panel.classList.toggle('docked', !!next);
+      // The classic sidebar leaves no gaps between its parts.
+      host.style.cssText = next ? `display: block; flex: none;${frame ? '' : ' margin-bottom: 16px;'}` : '';
+      if (next) return;
       let bottom = 64;
       if (frame) {
         // The frame may reach below the player bar or stop right above it.
@@ -775,6 +847,8 @@
     function unmount() {
       host?.remove();
       host = null;
+      missingSince = null;
+      floating = false;
       rows?.clear();
       currentRow = null;
     }
@@ -813,25 +887,25 @@
 
     function createRow(e) {
       const row = el('div', 'row');
-      const time = el('button', 'time');
-      time.addEventListener('click', () => seekHandler(Number(row.dataset.start)));
-      const when = el('div', 'when');
+      const seek = () => seekHandler(Number(row.dataset.start));
       const bpm = el('div', 'bpm');
-      when.append(time, bpm);
       const setTempo = (tempo) => {
-        const label = tempo ? `${tempo.exact ? '' : '~'}${Math.round(tempo.own)} BPM` : '';
+        const label = tempo ? `${Math.round(tempo.own)} BPM` : '';
         if (bpm.textContent !== label) bpm.textContent = label;
-        bpm.title = tempo ? `${tempo.own.toFixed(1)} BPM, played here at ${tempo.played.toFixed(1)}` : '';
+        bpm.title = tempo ? `${tempo.exact ? '' : 'About '}${tempo.own.toFixed(1)} BPM, played here at ${tempo.played.toFixed(1)}` : '';
       };
-      // The artwork opens the first enabled service.
-      const artLink = el('a', 'artlink');
-      artLink.target = '_blank';
-      artLink.rel = 'noopener noreferrer';
       // A note stands in for the cover until it has loaded, or for good when
       // there is none. (Safari outlines an image that has nothing to show.)
-      const art = el('span', 'art');
-      art.append(icon(NOTE));
-      artLink.append(art);
+      const art = el('button', 'art');
+      const time = el('span', 'time');
+      art.append(icon(NOTE), time);
+      art.addEventListener('click', seek);
+      const setTime = (label) => {
+        if (time.textContent === label) return;
+        time.textContent = label;
+        art.title = `Jump to ${label}`;
+        art.setAttribute('aria-label', art.title);
+      };
       let artURL = null;
       const setArt = (url) => {
         if (url === artURL || !/^https:\/\//.test(url ?? '')) return;
@@ -849,24 +923,23 @@
       setArt(e.match.artworkURL);
       const meta = el('div', 'meta');
       // Title and artist act as one target: hovering either underlines both,
-      // clicking jumps to the song, like its time code.
+      // clicking jumps to the song, like its cover.
       const names = el('div', 'names');
       names.setAttribute('role', 'button');
-      names.append(el('span', 'song', e.match.title || 'Unknown title'), el('span', 'artist', e.match.artist || ''));
-      names.addEventListener('click', () => seekHandler(Number(row.dataset.start)));
+      const song = el('span', 'song', e.match.title || 'Unknown title');
+      const artist = el('span', 'artist', e.match.artist || '');
+      // Names that are cut off after two lines can be read in full here.
+      song.title = song.textContent;
+      artist.title = artist.textContent;
+      const by = el('div', artist.textContent.length > 45 ? 'by long' : 'by');
+      by.append(artist, bpm);
+      names.append(song, by);
+      names.addEventListener('click', seek);
       meta.append(names);
       const links = el('div', 'links');
       const renderLinks = () => {
-        const list = serviceLinks(e.match);
-        if (list[0]) {
-          artLink.href = list[0][1];
-          artLink.title = `Open in ${list[0][0] === 'More…' ? 'song.link' : list[0][0]}`;
-        } else {
-          artLink.removeAttribute('href');
-          artLink.removeAttribute('title');
-        }
         links.replaceChildren(
-          ...list.map(([label, href, title]) => {
+          ...serviceLinks(e.match).map(([label, href, title]) => {
             const a = el('a');
             a.append(icon(ICONS[label] ?? ICONS['More…']));
             a.setAttribute('aria-label', title);
@@ -880,8 +953,8 @@
       };
       renderLinks();
       meta.append(links);
-      row.append(when, artLink, meta);
-      return { row, time, renderLinks, setArt, setTempo };
+      row.append(art, meta);
+      return { row, setTime, renderLinks, setArt, setTempo };
     }
 
     function clearRows() {
@@ -913,8 +986,7 @@
         }
         item.setArt(e.match.artworkURL);
         item.setTempo(e.tempo);
-        const label = fmtTime(e.start);
-        if (item.time.textContent !== label) item.time.textContent = label;
+        item.setTime(fmtTime(e.start));
         item.row.dataset.start = String(e.start);
         item.row.classList.toggle('weak', !e.sure);
         wanted.push([id, item.row]);
