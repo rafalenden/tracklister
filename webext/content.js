@@ -541,8 +541,6 @@
     .panel:not(.open) .status, .panel:not(.open) .artist, .panel:not(.open) .gear, .panel:not(.open) .bpm { color: #e0e0e0; }
     /* More room for songs. Messages keep their buttons: those are the way on. */
     .panel:not(.open) .body:not(:has(.msg)) ~ .actions { display: none; }
-    /* Nothing to see until it is pointed at. */
-    .panel.brief:not(.open) :is(.body, .actions, .gear, .settings) { display: none; }
     header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; user-select: none; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: #f50; flex: none; }
     .dot.busy { animation: pulse 1s ease-in-out infinite; }
@@ -1062,8 +1060,7 @@
       const at = cover.getBoundingClientRect();
       const room = open ? Math.max(at.height, viewBottom(pageFrame()) - 16 - at.top) : at.height;
       const content = header.offsetHeight + bar.offsetHeight + body.scrollHeight + settings.scrollHeight + actions.offsetHeight;
-      const least = panel.classList.contains('brief') && !open ? 0 : at.height;
-      const height = `${Math.round(Math.max(least, Math.min(room, content + 1)))}px`;
+      const height = `${Math.round(Math.max(at.height, Math.min(room, content + 1)))}px`;
       panel.style.height = height;
       shade.style.height = height;
       flip.style.setProperty('--paper', panel.classList.contains('flipped') ? `${at.height}px` : height);
@@ -1257,15 +1254,9 @@
       els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior: 'smooth' });
     }
 
-    // Shows only the header, until the panel is pointed at.
-    const brief = (on) => {
-      mount();
-      els.panel.classList.toggle('brief', on);
-    };
-
     const expandStatus = (on) => els?.status.classList.toggle('wrap', on);
 
-    return { settle, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, brief, highlight };
+    return { settle, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
   })();
 
   // ------------------------------------------------------------------ seek
@@ -2031,18 +2022,12 @@
     current = { track, clientId: clientIdFromPage(hydration) };
 
     if (track.duration / 1000 >= CFG.autoMinDuration) {
-      ui.brief(false);
       scan(track);
     } else {
-      // Probably a single song: stay out of the way unless asked.
+      // Probably a single song: only scanned when asked.
       ui.setStatus('single track');
       ui.showMessage('This looks like a single track, not a set.');
-      const identify = () => {
-        ui.brief(false);
-        scan(track);
-      };
-      ui.setActions([{ label: 'Identify anyway', primary: true, onClick: identify }]);
-      ui.brief(true);
+      ui.setActions([{ label: 'Identify anyway', primary: true, onClick: () => scan(track) }]);
     }
   }
 
