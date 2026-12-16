@@ -26,7 +26,7 @@ enum TrackIdentifier {
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForRequest = 10
         config.httpAdditionalHeaders = [
             "Origin": "https://soundcloud.com",
             "Referer": "https://soundcloud.com/",
@@ -123,7 +123,13 @@ enum TrackIdentifier {
     }
 
     private static func fetch(_ url: URL) async throws -> Data {
-        let (data, response) = try await session.data(from: url)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(from: url)
+        } catch is URLError {
+            // Usually a passing problem, so it gets a second try.
+            (data, response) = try await session.data(from: url)
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         guard (200..<300).contains(status) else {
             throw IdentifyError(message: "Audio download failed (HTTP \(status)).", status: status)
@@ -163,50 +169,52 @@ enum TrackIdentifier {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw IdentifyError(message: "The downloaded audio could not be read.")
         }
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ])
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else {
-            throw IdentifyError(message: "The downloaded audio could not be decoded.")
-        }
-        reader.add(output)
-        guard reader.startReading() else {
-            throw IdentifyError(message: "Decoding failed: \(describe(reader.error))")
-        }
-
-        let skipFrames = Int(skip * sampleRate)
-        let wantFrames = Int(duration * sampleRate)
-        var samples = [Float]()
-        samples.reserveCapacity(skipFrames + wantFrames)
-
-        while samples.count < skipFrames + wantFrames, let sampleBuffer = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
-            let length = CMBlockBufferGetDataLength(block)
-            let count = length / MemoryLayout<Float>.size
-            guard count > 0 else { continue }
-            let old = samples.count
-            samples.append(contentsOf: repeatElement(0, count: count))
-            let status = samples.withUnsafeMutableBytes { raw in
-                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size,
-                                           destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
+        return try await AudioReading.run {
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+            ])
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else {
+                throw IdentifyError(message: "The downloaded audio could not be decoded.")
             }
-            if status != kCMBlockBufferNoErr { samples.removeLast(count) }
-        }
-        reader.cancelReading()
+            reader.add(output)
+            guard reader.startReading() else {
+                throw IdentifyError(message: "Decoding failed: \(describe(reader.error))")
+            }
 
-        let available = samples.count - skipFrames
-        guard available >= Int(3 * sampleRate) else {
-            throw IdentifyError(message: "Not enough audio decoded (\(max(0, available)) frames). \(describe(reader.error))")
+            let skipFrames = Int(skip * sampleRate)
+            let wantFrames = Int(duration * sampleRate)
+            var samples = [Float]()
+            samples.reserveCapacity(skipFrames + wantFrames)
+
+            while samples.count < skipFrames + wantFrames, let sampleBuffer = output.copyNextSampleBuffer() {
+                guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+                let length = CMBlockBufferGetDataLength(block)
+                let count = length / MemoryLayout<Float>.size
+                guard count > 0 else { continue }
+                let old = samples.count
+                samples.append(contentsOf: repeatElement(0, count: count))
+                let status = samples.withUnsafeMutableBytes { raw in
+                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size,
+                                               destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
+                }
+                if status != kCMBlockBufferNoErr { samples.removeLast(count) }
+            }
+            reader.cancelReading()
+
+            let available = samples.count - skipFrames
+            guard available >= Int(3 * sampleRate) else {
+                throw IdentifyError(message: "Not enough audio decoded (\(max(0, available)) frames). \(describe(reader.error))")
+            }
+            return Array(samples[skipFrames..<skipFrames + min(available, wantFrames)])
         }
-        return Array(samples[skipFrames..<skipFrames + min(available, wantFrames)])
     }
 
     // MARK: - Comparing with a given song
@@ -256,15 +264,12 @@ enum TrackIdentifier {
 
     // MARK: - Shazam
 
-    /// Shazam's servers answer HTTP 401 to some requests when several arrive
-    /// at once, even for a correctly configured app. Matches therefore run
-    /// one at a time, and a 401 is retried before it is believed.
-    private static let gate = SerialGate()
-
+    /// Shazam's servers answer HTTP 401 to some requests even for a correctly
+    /// configured app, so a 401 is retried before it is believed.
     private static func shazam(_ samples: [Float]) async throws -> [String: Any]? {
         let signature = try signature(of: samples)
 
-        return try await gate.run {
+        return try await ShazamGate.shared.run {
             var attempt = 0
             while true {
                 attempt += 1
@@ -278,8 +283,11 @@ enum TrackIdentifier {
                     let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
                     let httpStatus = (underlying?.userInfo["AMSStatusCode"] as? NSNumber)?.intValue
                     guard httpStatus == 401 else {
+                        // Now and then a request just fails, so it gets a second try.
+                        if attempt == 1 { continue }
                         throw IdentifyError(message: "Shazam error: \(describe(error))")
                     }
+                    await ShazamGate.shared.slowDown()
                     if attempt < 4 {
                         try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
                         continue
@@ -349,29 +357,12 @@ private actor ReferenceCache {
         if let hit = tasks.first(where: { $0.key == key }) { return try await hit.task.value }
         let task = Task { try await make() }
         tasks.append((key, task))
-        if tasks.count > 3 { tasks.removeFirst() }
+        if tasks.count > 6 { tasks.removeFirst() }
         do {
             return try await task.value
         } catch {
             tasks.removeAll { $0.key == key }
             throw error
         }
-    }
-}
-
-/// Runs async operations strictly one after another.
-private actor SerialGate {
-    private var busy = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func run<T>(_ operation: @Sendable () async throws -> T) async rethrows -> T {
-        if busy {
-            await withCheckedContinuation { waiters.append($0) }
-        }
-        busy = true
-        defer {
-            if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
-        }
-        return try await operation()
     }
 }

@@ -267,24 +267,24 @@ describe('scanning', () => {
     });
   });
 
-  // B is first named at 310, 200 seconds into it; A is heard until 280.
+  // B is first named at 310, 120 seconds into it; A is heard until 280.
   describe('a song first recognised far into it', () => {
     const at = (msg) => Number(msg.segments[0].match(/(\d+)\.mp3$/)[1]) * 10;
     const media = { transcodings: [{ ...track.media.transcodings[0], url: 'https://api-v2.soundcloud.com/media/song' }] };
     const uploads = [{ ...track, media, id: 3, duration: 200e3, title: 'B - Two', user: { username: 'label' } }];
     const named = (artist, title, matchOffset) => ({ ok: true, match: { artist, title, matchOffset } });
-    const shazam = (msg) => (at(msg) < 310 ? named('A', 'One', at(msg)) : named('B', 'Two', at(msg) - 110));
+    const shazam = (msg) => (at(msg) < 310 ? named('A', 'One', at(msg)) : named('B', 'Two', at(msg) - 190));
     const startOfB = (s) => s.panel.entries.find((e) => e.match.artist === 'B').start;
     const comparing = (from, shift = 0) => async (msg) => {
       if (msg.under) return { ok: true, matches: [] };
       if (!msg.reference) return shazam(msg);
-      return { ok: true, ...(at(msg) >= from && { match: { matchOffset: at(msg) - 110 + shift }, rate: 1 }) };
+      return { ok: true, ...(at(msg) >= from && { match: { matchOffset: at(msg) - 190 + shift }, rate: 1 }) };
     };
 
     test('starts at its beginning when its upload is heard from there', async () => {
-      const s = await setup({ uploads, identify: comparing(120) });
+      const s = await setup({ uploads, identify: comparing(200) });
       await s.api.scan(track);
-      assert.equal(startOfB(s), 110);
+      assert.equal(startOfB(s), 190);
       assert.ok(!s.sent.some((m) => m.under));
       assert.ok(s.statuses.includes('validating timestamps 1/1'));
       assert.equal(s.storage.data[KEY].complete, true);
@@ -297,7 +297,7 @@ describe('scanning', () => {
     });
 
     test('is not judged by an upload of another version', async () => {
-      const s = await setup({ uploads, identify: comparing(120, 50) });
+      const s = await setup({ uploads, identify: comparing(200, 50) });
       await s.api.scan(track);
       assert.equal(startOfB(s), 280);
       assert.ok(s.sent.some((m) => m.under));
@@ -308,12 +308,27 @@ describe('scanning', () => {
         identify: async (msg) => {
           if (!msg.under) return shazam(msg);
           const wrong = { artist: 'B', title: 'Two', matchOffset: 5 };
-          return { ok: true, matches: at(msg) < 140 ? [wrong] : [named('A', 'One', 0).match, { ...wrong, matchOffset: at(msg) - 110 }] };
+          return { ok: true, matches: at(msg) < 220 ? [wrong] : [named('A', 'One', 0).match, { ...wrong, matchOffset: at(msg) - 190 }] };
         },
       });
       await s.api.scan(track);
-      assert.equal(startOfB(s), 110);
-      assert.equal(Math.max(...s.sent.filter((m) => m.under).map(at)), 140, 'stops once it is found');
+      assert.equal(startOfB(s), 190);
+      assert.ok(Math.max(...s.sent.filter((m) => m.under).map(at)) <= 240, 'stops once it is found');
+    });
+
+    test('is found although a request fails now and then', async () => {
+      const failed = new Set();
+      const fine = comparing(200);
+      const s = await setup({
+        uploads,
+        identify: async (msg) => {
+          if (!msg.reference || failed.has(at(msg))) return fine(msg);
+          failed.add(at(msg));
+          return { ok: false, error: 'The request timed out.' };
+        },
+      });
+      await s.api.scan(track);
+      assert.equal(startOfB(s), 190);
     });
 
     test('follows the previous song when it is not heard earlier', async () => {
@@ -359,7 +374,7 @@ describe('scanning', () => {
   test('a missing native app ends the scan with its error', async () => {
     const s = await setup({ identify: async () => Promise.reject(new Error('no native app')) });
     await s.api.scan(track);
-    assert.ok(s.sent.length <= 3, `${s.sent.length} requests`);
+    assert.ok(s.sent.length <= s.api.CFG.concurrency, `${s.sent.length} requests`);
     assert.deepEqual(s.panel.message, { text: 'no native app', isError: true });
     assert.deepEqual(s.labels(), ['Continue', 'Start over']);
   });

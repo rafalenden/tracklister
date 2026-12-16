@@ -11,7 +11,8 @@
     step: 30, // seconds between samples
     window: 12, // seconds of audio per sample (Shazam's maximum query length)
     autoMinDuration: 10 * 60, // auto-scan tracks at least this long
-    concurrency: 3,
+    concurrency: 6, // slices identified at once
+    blend: 150, // seconds a song may play underneath another before Shazam names it
     lead: 40, // a song heard within this many seconds of its beginning was played from there
     cachePrefix: 'tl1:',
   };
@@ -1521,6 +1522,19 @@
         }
       };
 
+      // Asks about one slice for the steps below. A request that fails, as some
+      // do, is tried once more, or a song could be missed.
+      const askAbout = async (segIdx, extra) => {
+        let res;
+        for (let attempt = 0; attempt < 2 && !res?.ok && going(); attempt++) {
+          const gen = generation;
+          const { segments } = sliceFor(pl, segIdx);
+          res = await nativeIdentify({ init: pl.init, segments, ext: pl.ext, window: CFG.window, ...extra });
+          if ([401, 403, 410].includes(res?.status)) await refresh(gen).catch(() => {});
+        }
+        return res;
+      };
+
       // Where `upload` plays within `segments` of the set, as samples of `match`
       // that are at least `apart` seconds apart.
       const locate = async (upload, match, segments, apart) => {
@@ -1534,10 +1548,9 @@
         }
         const listen = async () => {
           while (going() && queue.length) {
-            const { time, segments: urls } = sliceFor(pl, queue.shift());
-            const gen = generation;
-            const res = await nativeIdentify({ init: pl.init, segments: urls, ext: pl.ext, window: CFG.window, reference });
-            if ([401, 403, 410].includes(res?.status)) await refresh(gen).catch(() => {});
+            const i = queue.shift();
+            const { start: time } = pl.segments[i];
+            const res = await askAbout(i, { reference });
             if (!res?.match) continue;
             hits.push({ time, match: { ...match, matchOffset: res.match.matchOffset }, rate: res.rate, bpm: res.bpm ?? null, original: true });
           }
@@ -1568,19 +1581,23 @@
       // This is a bonus too.
       const findStarts = async () => {
         const late = buildTracklist(samples).filter((e) => e.sure && e.first - courseOf(e.samples).begin > CFG.lead);
-        for (const [n, { key }] of late.entries()) {
-          if (!going()) return;
-          const entries = buildTracklist(samples);
-          const entry = entries.find((e) => e.key === key);
-          if (!entry?.sure) continue;
+        let n = 0;
+        const showCount = () => ui.setStatus(`validating timestamps ${n}/${late.length}`, { busy: true, progress: 1 });
+        const findStart = async ({ key }) => {
+          const entry = buildTracklist(samples).find((e) => e.key === key);
+          if (!entry?.sure) return;
           const { begin, speed } = courseOf(entry.samples);
-          if (entry.first - begin <= CFG.lead) continue;
-          ui.setStatus(`validating timestamps ${n + 1}/${late.length}`, { busy: true, progress: 1 });
+          if (entry.first - begin <= CFG.lead) return;
           const onCourse = (time, match) => Math.abs(match.matchOffset - (time - begin) * speed) <= 3;
-          const within = (to) => allSegments.filter((i) => pl.segments[i].start >= begin - 10 && pl.segments[i].start <= to);
+          const earliest = Math.max(begin - 10, entry.first - CFG.blend);
+          const between = (from, to) => allSegments.filter((i) => pl.segments[i].start >= from && pl.segments[i].start <= to);
           const add = (hits) => {
             const known = new Set(entry.samples.filter((s) => s.original || s.under).map((s) => timeKey(s.time)));
-            samples.push(...hits.filter((h) => !known.has(timeKey(h.time))).map((h) => ({ ...h, under: true })));
+            for (const h of hits) {
+              if (known.has(timeKey(h.time))) continue;
+              known.add(timeKey(h.time));
+              samples.push({ ...h, under: true });
+            }
             saveSoon();
             ui.showEntries(buildTracklist(samples), onSeek, '');
           };
@@ -1590,31 +1607,44 @@
           let hits = [];
           for (const upload of uploads) {
             if (!going()) return;
-            // Up to a bit after the first sample: an upload that is not heard
-            // there either is another version and proves nothing.
-            hits = (await locate(upload, entry.match, within(entry.first + 25), 9).catch(() => []))
+            const compare = async (from, to) => (await locate(upload, entry.match, between(from, to), 9).catch(() => []))
               .filter((h) => onCourse(h.time, h.match));
-            if (hits.some((h) => h.time >= entry.first - 5)) break;
-            hits = [];
+            // Around the first sample to begin with: an upload that is not
+            // heard there is another version and proves nothing.
+            hits = await compare(entry.first - 5, entry.first + 25);
+            if (!hits.length) continue;
+            hits.push(...(await compare(earliest, entry.first + 5)));
+            break;
           }
           if (!going()) return;
           if (hits.length) {
             add(hits);
-            continue;
+            return;
           }
 
-          for (const i of within(entry.first - 5)) {
-            if (!going()) return;
-            const { time, segments } = sliceFor(pl, i);
-            const gen = generation;
-            const res = await nativeIdentify({ init: pl.init, segments, ext: pl.ext, window: CFG.window, under: speed });
-            if ([401, 403, 410].includes(res?.status)) await refresh(gen).catch(() => {});
+          const listen = async (i) => {
+            const { start: time } = pl.segments[i];
+            const res = await askAbout(i, { under: speed });
             const match = res?.matches?.find((m) => keyOf(m) === key && onCourse(time, m));
-            if (!match) continue;
-            add([{ time, match: { ...entry.match, matchOffset: match.matchOffset }, rate: 1 / speed }]);
-            break;
+            return match && { time, match: { ...entry.match, matchOffset: match.matchOffset }, rate: 1 / speed };
+          };
+          // The earliest place counts, so a few are asked about at a time.
+          const places = between(earliest, entry.first - 5);
+          while (going() && places.length) {
+            const heard = (await Promise.all(places.splice(0, 3).map(listen))).find(Boolean);
+            if (heard) return add([heard]);
           }
-        }
+        };
+        const queue = [...late];
+        const next = async () => {
+          while (going() && queue.length) {
+            await findStart(queue.shift());
+            n += 1;
+            if (going()) showCount();
+          }
+        };
+        if (late.length) showCount();
+        await Promise.all([next(), next(), next()]);
       };
 
       await runPasses(fullPlan, 'samples');

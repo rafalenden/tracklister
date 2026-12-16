@@ -79,6 +79,8 @@ nonisolated enum FileScanner {
     static let window = 12.0
     /// A song heard within this many seconds of its beginning was played from there.
     static let lead = 40.0
+    /// Seconds a song may play underneath another before Shazam names it.
+    static let blend = 150.0
     private static let sampleRate = 44_100.0
 
     /// Length of the file's audio in seconds.
@@ -146,7 +148,7 @@ nonisolated enum FileScanner {
         var attempt = 0
         while true {
             attempt += 1
-            switch await SHSession().result(from: signature) {
+            switch await ShazamGate.shared.run({ await SHSession().result(from: signature) }) {
             case .match(let match):
                 guard let item = match.mediaItems.first else { return nil }
                 return SampleMatch(
@@ -163,8 +165,11 @@ nonisolated enum FileScanner {
                 let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
                 let status = (underlying?.userInfo["AMSStatusCode"] as? NSNumber)?.intValue
                 guard status == 401 else {
+                    // Now and then a request just fails, so it gets a second try.
+                    if attempt == 1 { continue }
                     throw ScanError(message: "Shazam error: \(ns.localizedDescription) [\(ns.domain) \(ns.code)]")
                 }
+                await ShazamGate.shared.slowDown()
                 if attempt < 4 {
                     try await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
                     continue
@@ -182,47 +187,49 @@ nonisolated enum FileScanner {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw ScanError(message: "This file has no audio that can be read.", fatal: true)
         }
-        let reader = try AVAssetReader(asset: asset)
-        reader.timeRange = CMTimeRange(
-            start: CMTime(seconds: time, preferredTimescale: 44_100),
-            duration: CMTime(seconds: duration, preferredTimescale: 44_100))
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ])
-        guard reader.canAdd(output) else { throw ScanError(message: "This audio format cannot be decoded.", fatal: true) }
-        reader.add(output)
-        guard reader.startReading() else {
-            throw ScanError(message: "Decoding failed: \(reader.error?.localizedDescription ?? "unknown error")")
-        }
-
-        let wanted = Int(duration * sampleRate)
-        var samples = [Float]()
-        samples.reserveCapacity(wanted)
-        while samples.count < wanted, let sampleBuffer = output.copyNextSampleBuffer() {
-            guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
-            let count = CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size
-            guard count > 0 else { continue }
-            let old = samples.count
-            samples.append(contentsOf: repeatElement(0, count: count))
-            let status = samples.withUnsafeMutableBytes { raw in
-                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size,
-                                           destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
+        return try await AudioReading.run {
+            let reader = try AVAssetReader(asset: asset)
+            reader.timeRange = CMTimeRange(
+                start: CMTime(seconds: time, preferredTimescale: 44_100),
+                duration: CMTime(seconds: duration, preferredTimescale: 44_100))
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+            ])
+            guard reader.canAdd(output) else { throw ScanError(message: "This audio format cannot be decoded.", fatal: true) }
+            reader.add(output)
+            guard reader.startReading() else {
+                throw ScanError(message: "Decoding failed: \(reader.error?.localizedDescription ?? "unknown error")")
             }
-            if status != kCMBlockBufferNoErr { samples.removeLast(count) }
-        }
-        reader.cancelReading()
 
-        let frames = min(samples.count, wanted)
-        guard frames >= Int(3 * sampleRate) else {
-            throw ScanError(message: "Not enough audio could be decoded at \(Int(time))s.")
+            let wanted = Int(duration * sampleRate)
+            var samples = [Float]()
+            samples.reserveCapacity(wanted)
+            while samples.count < wanted, let sampleBuffer = output.copyNextSampleBuffer() {
+                guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+                let count = CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size
+                guard count > 0 else { continue }
+                let old = samples.count
+                samples.append(contentsOf: repeatElement(0, count: count))
+                let status = samples.withUnsafeMutableBytes { raw in
+                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size,
+                                               destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
+                }
+                if status != kCMBlockBufferNoErr { samples.removeLast(count) }
+            }
+            reader.cancelReading()
+
+            let frames = min(samples.count, wanted)
+            guard frames >= Int(3 * sampleRate) else {
+                throw ScanError(message: "Not enough audio could be decoded at \(Int(time))s.")
+            }
+            return Array(samples.prefix(frames))
         }
-        return Array(samples.prefix(frames))
     }
 
     /// Two samples of a song that is really playing move through it in step
@@ -281,14 +288,27 @@ nonisolated enum FileScanner {
             guard let first = own.first else { return nil }
             let (begin, speed) = course(of: own)
             guard first.time - begin > lead else { return nil }
-            return LateSong(title: track.title, times: Array(stride(from: max(0, begin), to: first.time - 5, by: 10)),
+            return LateSong(title: track.title, times: Array(stride(from: max(0, begin, first.time - blend), to: first.time - 5, by: 10)),
                             sample: first, begin: begin, speed: speed)
         }
     }
 
+    /// The earliest place `song` is heard underneath the one before it.
+    @concurrent
+    static func findStart(of song: LateSong, url: URL) async throws -> SampleMatch? {
+        for time in song.times {
+            do {
+                if let match = try await listen(for: song, url: url, at: time) { return match }
+            } catch let error as ScanError where !error.fatal {
+                continue
+            }
+        }
+        return nil
+    }
+
     /// Asks Shazam about the slice at `time` with the louder song held back.
     @concurrent
-    static func listen(for song: LateSong, url: URL, at time: Double) async throws -> SampleMatch? {
+    private static func listen(for song: LateSong, url: URL, at time: Double) async throws -> SampleMatch? {
         let length = window * max(1, 1 / song.speed) + 0.5
         let samples = try await decode(url: url, at: time, duration: length)
         for variant in try TempoSearch.variants(samples, speed: song.speed, sampleRate: sampleRate, seconds: window) {

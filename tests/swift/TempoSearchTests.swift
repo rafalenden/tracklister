@@ -3,6 +3,37 @@ import XCTest
 
 final class TempoSearchTests: XCTestCase {
 
+    private actor Counter {
+        var now = 0, most = 0
+        func enter() { now += 1; most = max(most, now) }
+        func leave() { now -= 1 }
+    }
+
+    private func mostAtOnce(_ gate: ShazamGate) async -> Int {
+        let counter = Counter()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<12 {
+                group.addTask {
+                    await gate.run {
+                        await counter.enter()
+                        try? await Task.sleep(nanoseconds: 10_000_000)
+                        await counter.leave()
+                    }
+                }
+            }
+        }
+        return await counter.most
+    }
+
+    func testGateLimitsRequestsAndSlowsDown() async {
+        let gate = ShazamGate(limit: 4)
+        let before = await mostAtOnce(gate)
+        XCTAssertEqual(before, 4)
+        await gate.slowDown()
+        let after = await mostAtOnce(gate)
+        XCTAssertEqual(after, 1)
+    }
+
     private func search(_ answers: [Double: String]) async throws -> (match: String, confirmed: Bool, asked: Int)? {
         var asked = 0
         let found = try await TempoSearch.search(key: { $0 }) { rate -> String? in

@@ -40,44 +40,56 @@ final class ScanModel {
             var gaps: [Double] = []
             var failures = 0
 
-            // Runs one request; only a fatal or a repeated error ends the scan.
-            func attempt(_ request: () async throws -> SampleMatch?) async throws -> SampleMatch? {
-                try Task.checkCancellation()
-                do {
-                    let match = try await request()
-                    failures = 0
-                    return match
-                } catch let error as ScanError where !error.fatal {
-                    failures += 1
-                    if failures >= 8 { throw error }
-                    return nil
+            // Runs a few requests at once and hands over each result as it comes
+            // in. Only a fatal or a repeated error ends the scan.
+            func each<Item: Sendable>(
+                _ items: [Item], _ request: @escaping @Sendable (Item) async throws -> SampleMatch?,
+                done: (_ count: Int, _ item: Item, _ match: SampleMatch?) -> Void
+            ) async throws {
+                try await withThrowingTaskGroup(of: (Item, Result<SampleMatch?, ScanError>).self) { group in
+                    var waiting = items.makeIterator()
+                    func start() {
+                        guard let item = waiting.next() else { return }
+                        group.addTask {
+                            do { return (item, .success(try await request(item))) }
+                            catch let error as ScanError { return (item, .failure(error)) }
+                        }
+                    }
+                    for _ in 0..<4 { start() }
+                    var count = 0
+                    while let (item, result) = try await group.next() {
+                        try Task.checkCancellation()
+                        count += 1
+                        switch result {
+                        case .success(let match):
+                            failures = 0
+                            done(count, item, match)
+                        case .failure(let error):
+                            failures += 1
+                            if error.fatal || failures >= 8 { throw error }
+                            done(count, item, nil)
+                        }
+                        start()
+                    }
                 }
             }
 
             do {
                 let duration = try await FileScanner.duration(of: url)
                 let times = FileScanner.sampleTimes(duration: duration)
-                for (index, time) in times.enumerated() {
-                    if let match = try await attempt({ try await FileScanner.identify(url: url, at: time) }) {
-                        samples.append(match)
-                    } else {
-                        gaps.append(time)
-                    }
-                    try Task.checkCancellation()
+                try await each(times) { try await FileScanner.identify(url: url, at: $0) } done: { count, time, match in
+                    if let match { samples.append(match) } else { gaps.append(time) }
                     // Each gap gets a second look below, so it is only half done.
-                    progress = (Double(index + 1) - Double(gaps.count) / 2) / Double(times.count)
+                    progress = (Double(count) - Double(gaps.count) / 2) / Double(times.count)
                     tracks = FileScanner.tracklist(from: samples)
-                    status = "\(index + 1)/\(times.count) samples · \(tracks.count) tracks"
+                    status = "\(count)/\(times.count) samples · \(tracks.count) tracks"
                 }
                 let found = progress
-                for (index, time) in gaps.enumerated() {
-                    if let match = try await attempt({ try await FileScanner.identifyAtOtherTempos(url: url, at: time) }) {
-                        samples.append(match)
-                    }
-                    try Task.checkCancellation()
-                    progress = found + (1 - found) * Double(index + 1) / Double(gaps.count)
+                try await each(gaps) { try await FileScanner.identifyAtOtherTempos(url: url, at: $0) } done: { count, _, match in
+                    if let match { samples.append(match) }
+                    progress = found + (1 - found) * Double(count) / Double(gaps.count)
                     tracks = FileScanner.tracklist(from: samples)
-                    status = "\(index + 1)/\(gaps.count) gaps · \(tracks.count) tracks"
+                    status = "\(count)/\(gaps.count) gaps · \(tracks.count) tracks"
                 }
                 // A doubtful song is settled by listening right before and after it.
                 let doubtful = FileScanner.doubtfulSamples(in: samples)
@@ -88,32 +100,25 @@ final class ScanModel {
                         nearby.append(time)
                     }
                 }
-                for (index, time) in nearby.enumerated() {
-                    var match = try await attempt { try await FileScanner.identify(url: url, at: time) }
-                    if match == nil {
-                        match = try await attempt { try await FileScanner.identifyAtOtherTempos(url: url, at: time) }
-                    }
+                try await each(nearby) { time in
+                    if let match = try await FileScanner.identify(url: url, at: time) { return match }
+                    return try await FileScanner.identifyAtOtherTempos(url: url, at: time)
+                } done: { count, _, match in
                     if var match {
                         match.extra = true
                         samples.append(match)
                     }
-                    try Task.checkCancellation()
-                    status = "\(index + 1)/\(nearby.count) checks · \(tracks.count) tracks"
+                    status = "\(count)/\(nearby.count) checks · \(tracks.count) tracks"
                 }
                 for index in doubtful { samples[index].checked = true }
                 tracks = FileScanner.tracklist(from: samples)
                 // Songs caught late may have been playing underneath the one before.
                 let late = FileScanner.lateSongs(in: samples)
-                for (index, song) in late.enumerated() {
-                    status = "Validating timestamps \(index + 1)/\(late.count)"
-                    for time in song.times {
-                        if let match = try await attempt({ try await FileScanner.listen(for: song, url: url, at: time) }) {
-                            samples.append(match)
-                            tracks = FileScanner.tracklist(from: samples)
-                            break
-                        }
-                    }
-                    try Task.checkCancellation()
+                if !late.isEmpty { status = "Validating timestamps 0/\(late.count)" }
+                try await each(late) { try await FileScanner.findStart(of: $0, url: url) } done: { count, _, match in
+                    if let match { samples.append(match) }
+                    tracks = FileScanner.tracklist(from: samples)
+                    status = "Validating timestamps \(count)/\(late.count)"
                 }
                 tracks = FileScanner.tracklist(from: samples)
                 status = "\(tracks.count) tracks"
