@@ -251,6 +251,32 @@
     return { begin: a.time - Math.max(0, offset) / speed, speed };
   }
 
+  const median = (values) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const middle = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  };
+
+  // Tempo of a song in beats per minute: `own` at its normal speed and `played`
+  // as it plays in the set. What is measured is the latter; how fast its
+  // samples move through the song tells the former. Unless that is known
+  // (`exact`), `own` can be a few percent off.
+  function tempoOf(samples) {
+    // Underneath another song, that one's beat is measured.
+    const own = samples.filter((s) => !s.under);
+    // Single measurements can be off, usually by a factor of two or during a
+    // transition, so the one most samples agree on counts.
+    const tempos = own.map((s) => s.bpm).filter((x) => x > 0);
+    const groups = tempos.map((x) => tempos.filter((y) => Math.abs(y / x - 1) <= 0.02));
+    if (!groups.length) return null;
+    const played = median(groups.reduce((a, b) => (b.length > a.length ? b : a)));
+    const speeds = own.flatMap((a) =>
+      own.filter((b) => b.time > a.time && inStep(a, b)).map((b) => (b.match.matchOffset - a.match.matchOffset) / (b.time - a.time))
+    );
+    const speed = speeds.length ? median(speeds) : 1 / (own[0].rate ?? 1);
+    return { own: played / speed, played, exact: speeds.length > 0 };
+  }
+
   function buildTracklist(samples) {
     const sorted = samples.filter((s) => s.match).sort((a, b) => a.time - b.time);
     const sameSong = new Map();
@@ -284,6 +310,7 @@
     }
     for (const e of entries) {
       e.sure = e.hits > 2 || e.samples.some((a, i) => e.samples.some((b, k) => k > i && inStep(a, b)));
+      e.tempo = tempoOf(e.samples);
       // Shazam's own match has more links than one made from an upload.
       const named = e.samples.find((s) => !s.original)?.match;
       const soundcloudURL = e.samples.find((s) => s.match.soundcloudURL)?.match.soundcloudURL;
@@ -505,8 +532,10 @@
     .msg.error { color: #ff8a80; }
     .row { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-top: 1px solid #2c2c2c; }
     .row.current { background: rgba(255,85,0,.16); box-shadow: inset 3px 0 #f50; }
-    .row.weak .song, .row.weak .artist, .row.weak .art { opacity: .6; }
-    .time { font-variant-numeric: tabular-nums; min-width: 52px; text-align: center; padding: 3px 6px; }
+    .row.weak .song, .row.weak .artist, .row.weak .art, .row.weak .bpm { opacity: .6; }
+    .when { flex: none; min-width: 60px; text-align: center; }
+    .bpm { margin-top: 5px; font-size: 11px; white-space: nowrap; color: #a0a0a0; font-variant-numeric: tabular-nums; }
+    .time { font-variant-numeric: tabular-nums; width: 100%; text-align: center; padding: 3px 6px; }
     .art { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 4px;
       background: linear-gradient(135deg, #4a4a4a, #2b2b2b); overflow: hidden; flex: none; }
     .art svg { width: 20px; height: 20px; fill: #8c8c8c; }
@@ -785,6 +814,14 @@
       const row = el('div', 'row');
       const time = el('button', 'time');
       time.addEventListener('click', () => seekHandler(Number(row.dataset.start)));
+      const when = el('div', 'when');
+      const bpm = el('div', 'bpm');
+      when.append(time, bpm);
+      const setTempo = (tempo) => {
+        const label = tempo ? `${tempo.exact ? '' : '~'}${Math.round(tempo.own)} BPM` : '';
+        if (bpm.textContent !== label) bpm.textContent = label;
+        bpm.title = tempo ? `${tempo.own.toFixed(1)} BPM, played here at ${tempo.played.toFixed(1)}` : '';
+      };
       // The artwork opens the first enabled service.
       const artLink = el('a', 'artlink');
       artLink.target = '_blank';
@@ -842,8 +879,8 @@
       };
       renderLinks();
       meta.append(links);
-      row.append(time, artLink, meta);
-      return { row, time, renderLinks, setArt };
+      row.append(when, artLink, meta);
+      return { row, time, renderLinks, setArt, setTempo };
     }
 
     function clearRows() {
@@ -874,6 +911,7 @@
           rows.set(id, item);
         }
         item.setArt(e.match.artworkURL);
+        item.setTempo(e.tempo);
         const label = fmtTime(e.start);
         if (item.time.textContent !== label) item.time.textContent = label;
         item.row.dataset.start = String(e.start);
@@ -1263,6 +1301,37 @@
       finding = false;
     };
 
+    // Measures the tempo of songs from scans saved before that was done. A few
+    // samples of each are enough. This is a bonus: it says nothing when it
+    // fails, and the next visit tries again.
+    const PER_SONG = 5;
+    const unmeasured = () =>
+      buildTracklist(samples).flatMap((e) => {
+        const own = e.samples.filter((s) => !s.under);
+        const todo = own.filter((s) => s.bpm === undefined);
+        return todo.slice(0, Math.max(0, PER_SONG - (own.length - todo.length)));
+      });
+    const findTempos = async () => {
+      const queue = unmeasured();
+      if (!queue.length) return;
+      const pl = await resolvePlaylist(track, current.clientId);
+      const segmentAt = new Map(pl.segments.map((x, i) => [timeKey(x.start), i]));
+      const measure = async () => {
+        while (alive() && queue.length) {
+          const sample = queue.shift();
+          const i = segmentAt.get(timeKey(sample.time));
+          if (i === undefined) continue;
+          const { segments } = sliceFor(pl, i);
+          const res = await nativeIdentify({ init: pl.init, segments, ext: pl.ext, window: CFG.window, measure: true });
+          if (!res?.ok) return;
+          sample.bpm = res.bpm ?? null;
+          saveSoon();
+          if (alive()) ui.showEntries(buildTracklist(samples), onSeek, '');
+        }
+      };
+      await Promise.all(Array.from({ length: CFG.concurrency }, measure));
+    };
+
     try {
       if (force) {
         await ext.storage.local.remove(cacheKey);
@@ -1288,6 +1357,7 @@
             ui.setStatus(`${entries.length} tracks (saved)`);
             finishedActions(track, entries);
             findCovers();
+            findTempos().catch(() => {});
             return;
           }
         }
@@ -1376,6 +1446,7 @@
             if (pass.tempos) sample.tempos = true;
             if (res.rate) sample.rate = res.rate;
             if (res.weak) sample.weak = true;
+            if (res.match) sample.bpm = res.bpm ?? null; // null: no steady beat
             saveSoon();
           }
           if (!alive()) return;
@@ -1468,7 +1539,7 @@
             const res = await nativeIdentify({ init: pl.init, segments: urls, ext: pl.ext, window: CFG.window, reference });
             if ([401, 403, 410].includes(res?.status)) await refresh(gen).catch(() => {});
             if (!res?.match) continue;
-            hits.push({ time, match: { ...match, matchOffset: res.match.matchOffset }, rate: res.rate, original: true });
+            hits.push({ time, match: { ...match, matchOffset: res.match.matchOffset }, rate: res.rate, bpm: res.bpm ?? null, original: true });
           }
         };
         const tried = new Set(queue);
@@ -1570,6 +1641,7 @@
       const entries = buildTracklist(samples);
       ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
       findCovers();
+      if (complete) findTempos().catch(() => {});
       if (fatal) {
         if (!entries.length) ui.showMessage(fatal, true);
         ui.setStatus(entries.length ? `${entries.length} tracks · interrupted: ${fatal}` : 'failed');

@@ -53,12 +53,20 @@ enum TrackIdentifier {
 
             let audio = try await download(initURL: initURL, segments: segments)
             var reply: [String: Any] = ["ok": true]
-            if let reference = message["reference"] as? [String: Any] {
+            /// Adds the tempo of the slice, if it has a steady beat.
+            func measure(_ samples: [Float]) {
+                if let bpm = BeatTempo.measure(samples, sampleRate: sampleRate) { reply["bpm"] = bpm }
+            }
+            if message["measure"] as? Bool == true {
+                // Only the tempo is wanted: the song is known already.
+                measure(try await decode(audio, fileExtension: ext, skip: skip, duration: window))
+            } else if let reference = message["reference"] as? [String: Any] {
                 // Compare with one given song instead of asking Shazam.
                 let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: TempoSearch.sourceLength(for: window))
                 if let found = try await locate(samples, in: self.reference(reference), window: window) {
                     reply["match"] = ["matchOffset": found.offset]
                     reply["rate"] = found.rate
+                    measure(samples)
                 }
             } else if let speed = (message["under"] as? NSNumber)?.doubleValue, speed > 0 {
                 // Listen for a song underneath a louder one.
@@ -79,9 +87,14 @@ enum TrackIdentifier {
                     reply["match"] = found.match
                     reply["rate"] = found.rate
                     if !found.confirmed { reply["weak"] = true }
+                    measure(samples)
                 }
-            } else if let match = try await shazam(decode(audio, fileExtension: ext, skip: skip, duration: window)) {
-                reply["match"] = match
+            } else {
+                let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: window)
+                if let match = try await shazam(samples) {
+                    reply["match"] = match
+                    measure(samples)
+                }
             }
             return reply
         } catch let error as IdentifyError {

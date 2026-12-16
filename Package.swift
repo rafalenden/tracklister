@@ -20,6 +20,7 @@ let package = Package(
                 "Tracklister Extension/Info.plist", "Tracklister Extension/Tracklister Extension.entitlements",
             ],
             sources: [
+                "Shared/BeatTempo.swift",
                 "Shared/TempoSearch.swift",
                 "Tracklister/FileScanner.swift",
                 "Tracklister Extension/TrackIdentifier.swift",

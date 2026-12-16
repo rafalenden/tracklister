@@ -79,6 +79,7 @@
       "kind": "group",
       "path": "Shared",
       "children": [
+        { "path": "BeatTempo.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "TempoSearch.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
       ],
     }, {

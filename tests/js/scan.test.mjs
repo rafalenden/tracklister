@@ -56,7 +56,7 @@ describe('scanning', () => {
   });
 
   test('a saved scan is shown without identifying anything', async () => {
-    const samples = [{ time: 10, match: song().match }];
+    const samples = [{ time: 10, match: song().match, bpm: 124 }];
     const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 0);
@@ -79,6 +79,51 @@ describe('scanning', () => {
     const { match, start } = s.panel.entries[0];
     assert.equal(start, 8);
     assert.deepEqual([match.artist, match.shazamID, match.appleMusicURL, match.soundcloudURL], ['Envy', '7', named.appleMusicURL, upload.soundcloudURL]);
+  });
+
+  describe('tempo', () => {
+    const at = (msg) => Number(msg.segments[0].match(/(\d+)\.mp3$/)[1]) * 10;
+    // One song, played 5% faster than it is.
+    const faster = (msg) => ({ ok: true, match: { artist: 'A', title: 'One', matchOffset: at(msg) * 1.05 }, bpm: 126 });
+
+    test('is that of the song at its normal speed', async () => {
+      const s = await setup({ identify: async (msg) => ({ ...faster(msg), ...(at(msg) === 40 && { bpm: 63 }) }) });
+      await s.api.scan(track);
+      const { tempo } = s.panel.entries[0];
+      assert.ok(Math.abs(tempo.own - 120) < 0.01, `${tempo.own}`);
+      assert.equal(tempo.played, 126);
+      assert.equal(tempo.exact, true);
+      assert.ok(!s.sent.some((m) => m.measure));
+    });
+
+    test('is left out when there is no steady beat', async () => {
+      const s = await setup();
+      await s.api.scan(track);
+      assert.equal(s.panel.entries[0].tempo, null);
+      assert.ok(s.storage.data[KEY].samples.every((x) => x.bpm === null));
+    });
+
+    test('is approximate when the speed is not known', async () => {
+      const samples = [{ time: 10, match: song().match, rate: 0.965, bpm: 130 }];
+      const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples } } });
+      await s.api.scan(track);
+      assert.equal(s.panel.entries[0].tempo.exact, false);
+      assert.equal(Math.round(s.panel.entries[0].tempo.own), 125);
+    });
+
+    test('is added to a scan saved without it, from a few samples', async () => {
+      const samples = Array.from({ length: 20 }, (_, i) => ({ time: 10 + 30 * i, match: { ...song().match, matchOffset: 30 * i } }));
+      const s = await setup({
+        stored: { [KEY]: { v: 5, complete: true, samples } },
+        identify: async (msg) => (msg.measure ? { ok: true, bpm: 124 } : { ok: false }),
+      });
+      await s.api.scan(track);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(s.sent.length, 5);
+      assert.equal(s.panel.entries[0].tempo.own, 124);
+      assert.equal(s.storage.data[KEY].samples.filter((x) => x.bpm === 124).length, 5);
+      assert.equal(s.storage.data[KEY].complete, true);
+    });
   });
 
   describe('covers Shazam does not have', () => {

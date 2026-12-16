@@ -278,6 +278,13 @@ private struct TrackRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let tempo = track.tempo {
+                Text(tempo.label)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help(tempo.detail)
+            }
             if let url = track.appleMusicURL {
                 Link(destination: url) {
                     Image(systemName: "music.note")

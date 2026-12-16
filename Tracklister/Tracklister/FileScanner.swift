@@ -29,6 +29,8 @@ nonisolated struct SampleMatch: Sendable {
     var checked = false
     /// Found by listening for it underneath a louder song.
     var under = false
+    /// Tempo of the slice as it plays in the file, if it has a steady beat.
+    var bpm: Double?
 
     /// The same for every sample of a song.
     var songKey: String { TempoSearch.songKey(artist: artist, title: title) }
@@ -47,6 +49,21 @@ nonisolated struct DetectedTrack: Identifiable, Sendable {
     var artist: String
     var appleMusicURL: URL?
     var artworkURL: URL?
+    var tempo: SongTempo?
+}
+
+/// Tempo of a song in beats per minute.
+nonisolated struct SongTempo: Equatable, Sendable {
+    /// At the song's normal speed.
+    var own: Double
+    /// As it plays in the file, where the DJ may have changed it.
+    var played: Double
+    /// Whether the speed it plays at is known precisely. If not, `own` can be
+    /// a few percent off.
+    var exact: Bool
+
+    var label: String { "\(exact ? "" : "~")\(Int(own.rounded())) BPM" }
+    var detail: String { String(format: "%.1f BPM, played here at %.1f", own, played) }
 }
 
 nonisolated struct ScanError: LocalizedError {
@@ -92,7 +109,10 @@ nonisolated enum FileScanner {
     /// Decodes the slice starting at `time` and asks Shazam what it is.
     @concurrent
     static func identify(url: URL, at time: Double) async throws -> SampleMatch? {
-        try await shazam(decode(url: url, at: time, duration: window), time: time)
+        let samples = try await decode(url: url, at: time, duration: window)
+        var match = try await shazam(samples, time: time)
+        if match != nil { match?.bpm = BeatTempo.measure(samples, sampleRate: sampleRate) }
+        return match
     }
 
     /// Second look at a slice that was not recognised as it is: asks again
@@ -109,6 +129,7 @@ nonisolated enum FileScanner {
         var match = found.match
         match.weak = !found.confirmed
         match.rate = found.rate
+        match.bpm = BeatTempo.measure(samples, sampleRate: sampleRate)
         return match
     }
 
@@ -229,6 +250,19 @@ nonisolated enum FileScanner {
         return (first.time - max(0, first.matchOffset) * first.rate, 1 / first.rate)
     }
 
+    /// Tempo of a song. What is measured is the tempo it plays at; how fast its
+    /// samples move through the song tells what that is at normal speed.
+    static func tempo(of samples: [SampleMatch]) -> SongTempo? {
+        // Underneath another song, that one's beat is measured.
+        let own = samples.filter { !$0.under }
+        guard let played = BeatTempo.agreed(own.compactMap(\.bpm)) else { return nil }
+        let speeds = own.flatMap { a in
+            own.filter { $0.time > a.time && inStep(a, $0) }.map { ($0.matchOffset - a.matchOffset) / ($0.time - a.time) }
+        }
+        let speed = BeatTempo.median(speeds)
+        return SongTempo(own: played / (speed ?? 1 / own[0].rate), played: played, exact: speed != nil)
+    }
+
     /// A song first recognised well into it, which was either mixed in quietly
     /// or started partway through.
     struct LateSong: Sendable {
@@ -310,6 +344,7 @@ nonisolated enum FileScanner {
         for index in entries.indices {
             let own = entries[index].samples
             entries[index].track.sure = own.count > 2 || own.contains { a in own.contains { inStep(a, $0) } }
+            entries[index].track.tempo = tempo(of: own)
         }
         let kept = entries.filter { entry in
             if entry.track.sure { return true }
