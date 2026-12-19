@@ -1,3 +1,4 @@
+import AVFoundation
 import Network
 import XCTest
 @testable import Scanning
@@ -12,6 +13,37 @@ final class TrackIdentifierTests: XCTestCase {
             let reply = await TrackIdentifier.handle(message)
             XCTAssertEqual(reply["ok"] as? Bool, false)
             XCTAssertEqual(reply["error"] as? String, "Expected between 1 and 12 audio segments.")
+        }
+    }
+
+    func testAudioCanComeWithTheMessage() async throws {
+        // Six seconds of a tone as AAC, which is what YouTube has.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let rate = 44_100.0
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+            ])
+            let frames = AVAudioFrameCount(6 * rate)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+            buffer.frameLength = frames
+            for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = Float(sin(Double(i) / 10) / 2) }
+            try file.write(from: buffer)
+        }
+
+        let audio = try Data(contentsOf: url).base64EncodedString()
+        let whole = await TrackIdentifier.handle(["audio": audio, "measure": true])
+        XCTAssertEqual(whole["ok"] as? Bool, true, "\(whole)")
+        // Less than three seconds are left after skipping four.
+        let short = await TrackIdentifier.handle(["audio": audio, "measure": true, "skip": 4])
+        XCTAssertEqual(short["ok"] as? Bool, false)
+    }
+
+    func testUnreadableAudioInTheMessageIsAnError() async {
+        for audio in ["", "not base64!", String(repeating: "A", count: 8_000_004)] {
+            let reply = await TrackIdentifier.handle(["audio": audio])
+            XCTAssertEqual(reply["error"] as? String, "The audio in the message could not be read.")
         }
     }
 

@@ -1,0 +1,244 @@
+// Runs inside YouTube's own page (not the extension's isolated world) so it can
+// talk to the player. On the page that is being watched it only tells which video
+// that is. The content script also opens the same page in a hidden frame, where
+// this jumps through the video and hands over the audio that the player loads.
+// Nothing is ever played there.
+(() => {
+  'use strict';
+
+  const player = () => document.querySelector('#movie_player');
+
+  function describeVideo() {
+    const response = player()?.getPlayerResponse?.();
+    const details = response?.videoDetails;
+    if (!details) return null;
+    const about = response.microformat?.playerMicroformatRenderer;
+    return {
+      id: details.videoId,
+      title: details.title,
+      seconds: Number(details.lengthSeconds) || 0,
+      live: !!(details.isLive || details.isUpcoming),
+      music: about?.category === 'Music' || !!details.musicVideoType,
+    };
+  }
+
+  if (window.name !== 'tracklister-audio' || window.parent === window) {
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.data?.tracklister !== 'video?') return;
+      window.postMessage({ tracklister: 'video', id: event.data.id, video: describeVideo() }, location.origin);
+    });
+    return;
+  }
+
+  // ------------------------------------------------------- the hidden frame
+
+  // Like a browser that does not allow autoplay. The player loads audio all the same.
+  HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('Not allowed here', 'NotAllowedError'));
+
+  // Of the formats YouTube has, macOS can only decode AAC from a file.
+  const readable = (type) => !/^audio\//.test(type) || /mp4a/.test(type);
+  const sources = [window.MediaSource, window.ManagedMediaSource].filter(Boolean);
+  for (const Source of sources) {
+    if (!Object.hasOwn(Source, 'isTypeSupported')) continue;
+    const original = Source.isTypeSupported;
+    Source.isTypeSupported = function isTypeSupported(type) {
+      return readable(type) && original.call(this, type);
+    };
+  }
+
+  // Where each audio buffer of the player is: what it was given of a box that is not
+  // complete yet, and the recording that the rest goes to.
+  const tapes = new Map();
+  // All audio so far, as { length, init, timescale, frameLength, protected, size,
+  // parts: [{ start, end, data }] }. The player starts a new buffer after every ad,
+  // which carries on with the recording of the same stream.
+  const recordings = [];
+  const MAX_BYTES = 150e6; // far more than the player itself keeps
+
+  const join = (a, b) => {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a);
+    out.set(b, a.length);
+    return out;
+  };
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const viewOf = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  // The boxes that an MP4 file, or the inside of one of its boxes, consists of. The
+  // last one may be incomplete.
+  function* boxesIn(bytes) {
+    const view = viewOf(bytes);
+    for (let at = 0; at + 8 <= bytes.length; ) {
+      const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+      let [size, head] = [view.getUint32(at), 8];
+      if (size === 1) {
+        if (at + 16 > bytes.length) return;
+        [size, head] = [Number(view.getBigUint64(at + 8)), 16];
+      }
+      if (size < head) return;
+      yield { type, all: bytes.subarray(at, at + size), body: bytes.subarray(at + head, at + size), complete: at + size <= bytes.length };
+      at += size;
+    }
+  }
+  const inside = (bytes, ...path) =>
+    path.reduce((found, type) => found && [...boxesIn(found)].find((b) => b.type === type)?.body, bytes);
+
+  function recordingOf(init, moov, length) {
+    const known = recordings.find((r) => same(r.init, init) && Math.abs(r.length - length) <= 3);
+    if (known) return known;
+    const mdhd = viewOf(inside(moov, 'trak', 'mdia', 'mdhd'));
+    const trex = inside(moov, 'mvex', 'trex');
+    const stsd = inside(moov, 'trak', 'mdia', 'minf', 'stbl', 'stsd');
+    const recording = {
+      length,
+      init,
+      timescale: mdhd.getUint32(mdhd.getUint8(0) === 1 ? 20 : 12),
+      frameLength: trex ? viewOf(trex).getUint32(12) : 0,
+      protected: !!stsd && String.fromCharCode(...stsd.subarray(12, 16)) === 'enca',
+      size: 0,
+      parts: [],
+    };
+    recordings.push(recording);
+    return recording;
+  }
+
+  // When a fragment plays, in seconds.
+  function readTimes({ timescale, frameLength }, moof) {
+    const traf = inside(moof, 'traf');
+    const tfdt = viewOf(inside(traf, 'tfdt'));
+    const start = tfdt.getUint8(0) === 1 ? Number(tfdt.getBigUint64(4)) : tfdt.getUint32(4);
+    const tfhd = viewOf(inside(traf, 'tfhd'));
+    const has = tfhd.getUint32(0);
+    const each = has & 0x8 ? tfhd.getUint32(8 + (has & 0x1 ? 8 : 0) + (has & 0x2 ? 4 : 0)) : frameLength;
+    let length = 0;
+    for (const { type, body } of boxesIn(traf)) {
+      if (type !== 'trun') continue;
+      const trun = viewOf(body);
+      const flags = trun.getUint32(0);
+      const count = trun.getUint32(4);
+      if (!(flags & 0x100)) {
+        length += count * each;
+        continue;
+      }
+      const first = 8 + (flags & 0x1 ? 4 : 0) + (flags & 0x4 ? 4 : 0);
+      const stride = [0x100, 0x200, 0x400, 0x800].filter((f) => flags & f).length * 4;
+      for (let i = 0; i < count; i++) length += trun.getUint32(first + i * stride);
+    }
+    return { start: start / timescale, end: (start + length) / timescale };
+  }
+
+  // Takes in what the player adds to its buffer, which can be cut up anywhere.
+  function record(tape, bytes, offset) {
+    tape.rest = join(tape.rest, bytes);
+    let used = 0;
+    for (const { type, all, body, complete } of boxesIn(tape.rest)) {
+      if (!complete) break;
+      used += all.length;
+      if (type === 'ftyp') tape.head = all.slice();
+      else if (type === 'moov') {
+        tape.recording = recordingOf(join(tape.head, all), body, tape.source.duration);
+      } else if (type === 'moof') tape.moof = all.slice();
+      else if (type === 'mdat' && tape.moof && tape.recording) {
+        const { recording } = tape;
+        const { start, end } = readTimes(recording, inside(tape.moof, 'moof'));
+        const data = join(tape.moof, all);
+        tape.moof = null;
+        if (recording.parts.some((p) => Math.abs(p.start - start - offset) < 0.01)) continue;
+        recording.parts.push({ start: start + offset, end: end + offset, data });
+        recording.size += data.length;
+        while (recording.size > MAX_BYTES) recording.size -= recording.parts.shift().data.length;
+      }
+    }
+    tape.rest = tape.rest.slice(used);
+  }
+
+  const startTape = (buffer, source, type) => {
+    if (/^audio\/mp4/.test(type)) {
+      const empty = new Uint8Array();
+      tapes.set(buffer, { source, recording: null, head: empty, moof: null, rest: empty });
+    } else tapes.delete(buffer);
+  };
+  for (const Source of sources) {
+    if (!Object.hasOwn(Source.prototype, 'addSourceBuffer')) continue;
+    const original = Source.prototype.addSourceBuffer;
+    Source.prototype.addSourceBuffer = function addSourceBuffer(type) {
+      const buffer = original.call(this, type);
+      startTape(buffer, this, type);
+      return buffer;
+    };
+  }
+  const { appendBuffer, abort, changeType } = SourceBuffer.prototype;
+  SourceBuffer.prototype.appendBuffer = function (data) {
+    const result = appendBuffer.call(this, data);
+    const tape = tapes.get(this);
+    if (tape) {
+      try {
+        record(tape, ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data), this.timestampOffset);
+      } catch {
+        tape.rest = new Uint8Array();
+      }
+    }
+    return result;
+  };
+  SourceBuffer.prototype.abort = function () {
+    const tape = tapes.get(this);
+    if (tape) [tape.rest, tape.moof] = [new Uint8Array(), null];
+    return abort.call(this);
+  };
+  SourceBuffer.prototype.changeType = function (type) {
+    changeType.call(this, type);
+    startTape(this, tapes.get(this)?.source, type);
+  };
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // The recorded audio from `from` to `to` seconds, or null while there are gaps. The
+  // player can also have something else loaded, such as an ad: that has another length.
+  function recorded(from, to, length) {
+    for (const recording of recordings) {
+      if (!(Math.abs(recording.length - length) <= 3)) continue;
+      const parts = recording.parts.filter((p) => p.end > from && p.start < to).sort((a, b) => a.start - b.start);
+      let until = from;
+      for (const p of parts) if (p.start <= until + 0.1) until = Math.max(until, p.end);
+      // The sound can end slightly before the picture does.
+      if (!parts.length || parts[0].start > from + 0.1 || until < Math.min(to, length - 2)) continue;
+      if (recording.protected) throw new Error('This video is copy-protected and cannot be analysed.');
+      return { start: parts[0].start, data: parts.reduce((all, p) => join(all, p.data), recording.init) };
+    }
+    return null;
+  }
+
+  // An ad that comes first cannot start, as nothing plays here. YouTube's player gives
+  // up on it after some 10 seconds, and there can be a few in a row.
+  const PATIENCE = 60000;
+
+  async function load({ video, from, to, length }) {
+    const deadline = Date.now() + PATIENCE;
+    let asked = 0;
+    for (;;) {
+      const found = recorded(from, to, length);
+      if (found) return found;
+      if (Date.now() > deadline) throw new Error('YouTube’s player did not load the audio.');
+      // Asked again now and then, as the player ignores it while it starts up.
+      const ready = player()?.seekTo && !player().classList.contains('ad-showing') && describeVideo()?.id === video;
+      if (ready && Date.now() - asked > 4000) {
+        player().seekTo(Math.max(0, asked ? from - 0.5 : from), true);
+        asked = Date.now();
+      }
+      await sleep(50);
+    }
+  }
+
+  // One after another: the player can only be in one place.
+  let queue = Promise.resolve();
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (event.source !== window.parent || event.origin !== location.origin || msg?.tracklister !== 'audio?') return;
+    const reply = (answer, transfer = []) =>
+      window.parent.postMessage({ tracklister: 'audio', id: msg.id, ...answer }, location.origin, transfer);
+    queue = queue.then(() => load(msg)).then(
+      ({ start, data }) => reply({ start, data: data.buffer }, [data.buffer]),
+      (err) => reply({ error: String(err?.message ?? err) })
+    );
+  });
+})();

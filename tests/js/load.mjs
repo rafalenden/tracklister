@@ -22,19 +22,30 @@ export function fakeStorage(initial = {}) {
 }
 
 const EXPORTS = [
-  'CFG', 'prefs', 'ui', 'fmtTime', 'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage',
-  'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'planSamples', 'sliceFor', 'buildTracklist', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
-  'SERVICE_IDS', 'songLink', 'serviceLinks', 'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition',
-  'heroButton', 'pageCover', 'standInPlace', 'turnPage', 'seekTo', 'toText', 'scan', 'onPage', 'linkifyTimestamps',
+  'CFG', 'prefs', 'ui', 'site', 'fmtTime', 'planSamples', 'buildTracklist', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
+  'SERVICE_IDS', 'songLink', 'serviceLinks', 'seekTo', 'toText', 'scan', 'onPage',
 ];
+// The same for the script of each site.
+const SITES = {
+  'soundcloud.com': ['soundcloud.js', [
+    'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage', 'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'sliceFor',
+    'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'pageCover', 'standInPlace', 'turnPage', 'linkifyTimestamps',
+  ]],
+  'www.youtube.com': ['youtube.js', ['loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer']],
+};
 
-// Everything content.js declares is private to its closure, so a line that
-// hands the functions over is added to the end of the closure here.
+// `source` with a line of its own before the last `end`.
+function insertBefore(source, end, line) {
+  const at = source.lastIndexOf(end);
+  if (at < 0) throw new Error(`The script no longer ends with "${end.trim()}"`);
+  return `${source.slice(0, at)}\n${line}\n${source.slice(at)}`;
+}
+
+// Everything the scripts declare is private to their closures, so a line that
+// hands the functions over is added to the end of each closure here. Loads what the
+// manifest has for the address in `location`: the site's script, then content.js.
 export async function loadContent({ storage = fakeStorage(), sendMessage, ...overrides } = {}) {
-  const source = readWebext('content.js');
-  const end = source.lastIndexOf('})();');
-  if (end < 0) throw new Error('content.js no longer ends with "})();"');
-  let api;
+  const api = {};
   const globals = {
     globalThis: { browser: { storage: { local: storage }, runtime: { sendMessage } } },
     document: { cookie: '', querySelector: () => null, querySelectorAll: () => [] },
@@ -55,10 +66,12 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
     },
     NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
     ...overrides,
-    __export: (x) => (api = x),
+    __export: (x) => Object.assign(api, x),
   };
-  const hook = `__export({ ${EXPORTS.join(', ')}, setCurrent: (c) => (current = c) });`;
-  run(source.slice(0, end) + hook + source.slice(end), globals);
+  const [file, names] = SITES[globals.location.hostname];
+  const setClientId = file === 'soundcloud.js' ? ', setClientId: (id) => (clientId = id)' : '';
+  run(insertBefore(readWebext(file), '\n  return {', `__export({ ${names.join(', ')}${setClientId} });`), globals);
+  run(insertBefore(readWebext('content.js'), '})();', `__export({ ${EXPORTS.join(', ')}, setCurrent: (track) => (current = track) });`), globals);
   await new Promise((r) => setImmediate(r)); // let the start-up code finish
   return api;
 }

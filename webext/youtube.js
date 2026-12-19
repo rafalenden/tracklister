@@ -1,0 +1,233 @@
+// What Tracklister needs to know about YouTube: how to get at the audio of a video, how
+// to move the player, and where the panel goes in the sidebar. content.js calls this
+// and says what the functions at the end are for.
+'use strict';
+
+globalThis.tracklisterSite = ({ CFG, sleep }) => {
+  // ----------------------------------------------------------------- the video
+
+  // The video that is being watched on YouTube, or null on other pages.
+  const videoOnPage = () => (location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : null);
+
+  // Asks youtube-page.js on this page which video the player has.
+  function askForVideo() {
+    return new Promise((resolve) => {
+      const id = Math.random().toString(36).slice(2);
+      const done = (video) => {
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        resolve(video);
+      };
+      const onMessage = (e) => {
+        if (e.source === window && e.data?.tracklister === 'video' && e.data.id === id) done(e.data.video);
+      };
+      window.addEventListener('message', onMessage);
+      const timer = setTimeout(() => done(null), 500);
+      window.postMessage({ tracklister: 'video?', id }, location.origin);
+    });
+  }
+
+  // The video on the page as a track, once the player has it. Null for live streams.
+  async function loadVideo(videoId, alive) {
+    for (let i = 0; i < 60 && alive(); i++) {
+      const video = await askForVideo();
+      if (video?.id === videoId) {
+        if (video.live || !(video.seconds > 0)) return null;
+        return { id: `yt:${videoId}`, videoId, title: video.title, duration: video.seconds * 1000, music: video.music };
+      }
+      await sleep(500);
+    }
+    return null;
+  }
+
+  async function loadTrack(alive) {
+    const videoId = videoOnPage();
+    return videoId ? loadVideo(videoId, alive) : null;
+  }
+
+  // ----------------------------------------------------------------- the audio
+  // YouTube only gives audio to its own player. So the page is opened once more in a
+  // hidden frame, where youtube-page.js has the player jump through the video, without
+  // playing it, and hands over what it loads. The video being watched is left alone.
+
+  const hiddenPlayer = (() => {
+    const IDLE = 30000; // ms without a request after which the frame goes away
+    let frame = null;
+    let timer = null;
+    const waiting = new Map(); // requests by id: { request, resolve, reject }
+
+    const send = (id) => frame.contentWindow.postMessage({ tracklister: 'audio?', id, ...waiting.get(id).request }, location.origin);
+
+    function close(reason = 'The page was left.') {
+      clearTimeout(timer);
+      frame?.remove();
+      frame = null;
+      for (const { reject } of waiting.values()) reject(new Error(reason));
+      waiting.clear();
+    }
+
+    function open(videoId) {
+      frame = document.createElement('iframe');
+      frame.name = 'tracklister-audio';
+      frame.tabIndex = -1;
+      frame.setAttribute('aria-hidden', 'true');
+      // Small, so that the player picks the smallest picture.
+      frame.style.cssText = 'position: fixed; left: -1000px; top: 0; width: 320px; height: 240px; border: 0; visibility: hidden; pointer-events: none;';
+      frame.src = `/watch?v=${encodeURIComponent(videoId)}`;
+      frame.dataset.loaded = '';
+      timer = setTimeout(() => close('YouTube’s player did not load.'), 30000);
+      // Should the page in the frame reload itself, it is asked again.
+      frame.addEventListener('load', () => {
+        if (!frame) return;
+        frame.dataset.loaded = 'yes';
+        clearTimeout(timer);
+        for (const id of waiting.keys()) send(id);
+      });
+      document.body.append(frame);
+    }
+
+    const onMessage = (e) => {
+      const request = e.origin === location.origin && e.data?.tracklister === 'audio' && waiting.get(e.data.id);
+      if (!request) return;
+      waiting.delete(e.data.id);
+      if (e.data.error) request.reject(new Error(e.data.error));
+      else request.resolve(e.data);
+      if (waiting.size) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => close(), IDLE);
+    };
+    window.addEventListener('message', onMessage);
+
+    // An MP4 file with at least the given seconds of the video, and when it starts.
+    function load(request) {
+      return new Promise((resolve, reject) => {
+        const id = Math.random().toString(36).slice(2);
+        waiting.set(id, { request, resolve, reject });
+        if (!frame) open(request.video);
+        else if (frame.dataset.loaded) {
+          clearTimeout(timer);
+          send(id);
+        }
+      });
+    }
+    return { load, close };
+  })();
+
+  function toBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return btoa(text);
+  }
+
+  // The video in the form that parsePlaylist has for a stream, in steps of 10 seconds.
+  async function openAudio(track) {
+    const STEP = 10;
+    const length = track.duration / 1000;
+    const segments = [];
+    for (let start = 0; start < length; start += STEP) segments.push({ start, duration: Math.min(STEP, length - start) });
+    const slice = async (segIdx) => {
+      const from = segments[segIdx].start;
+      // Somewhat more than one window, for songs that are played faster.
+      const to = Math.min(length, from + CFG.window + 4);
+      const { start, data } = await hiddenPlayer.load({ video: track.videoId, from, to, length });
+      return { audio: toBase64(data), skip: Math.max(0, from - start), ext: 'mp4' };
+    };
+    // The player is quickest when it goes straight through.
+    return { segments, duration: length, inOrder: true, slice };
+  }
+
+  // ---------------------------------------------------------------- the player
+
+  const mainVideo = () => document.querySelector('#movie_player video');
+  const adIsShowing = () => !!document.querySelector('#movie_player.ad-showing');
+
+  // Moves the video that is being watched. An ad is waited for.
+  async function seek(sec, track, stale) {
+    for (let pressed = false; ; pressed = true) {
+      const video = mainVideo();
+      if (video?.readyState > 0 && !adIsShowing()) break;
+      // Without autoplay nothing is loaded until play is pressed.
+      if (!pressed && !adIsShowing()) document.querySelector('#movie_player .ytp-large-play-button')?.click();
+      await sleep(200);
+      if (stale()) return false;
+    }
+    const video = mainVideo();
+    video.currentTime = sec;
+    await video.play()?.catch(() => {});
+    return true;
+  }
+
+  const position = () => (adIsShowing() ? null : mainVideo()?.currentTime);
+
+  // ----------------------------------------------------------------- the panel
+
+  const STYLE = `
+    /* In YouTube's sidebar it is a card among the others, in YouTube's colours. */
+    .panel { border-radius: 12px; max-height: min(70vh, 620px); background: #272727; font-family: Roboto, Arial, sans-serif; }
+    .panel :is(.row, .actions) { border-top-color: rgba(255,255,255,.1); }
+    .panel :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(255,255,255,.1); }
+    .panel button:not(.primary, .gear, .art, .links button):hover { background: rgba(255,255,255,.2); }
+    .panel.light { color: #0f0f0f; background: #f2f2f2; }
+    .panel.light button:not(.primary, .art) { color: #0f0f0f; }
+    .panel.light :is(.row, .actions) { border-top-color: rgba(0,0,0,.1); }
+    .panel.light :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(0,0,0,.06); }
+    .panel.light button:not(.primary, .gear, .art, .links button):hover { background: rgba(0,0,0,.12); }
+    .panel.light .row:hover { background: rgba(0,0,0,.05); }
+    .panel.light .row.current { background: rgba(255,85,0,.14); }
+    .panel.light :is(.status, .artist, .msg, .gear, .links a, .links button, .settings h4) { color: #606060; }
+    .panel.light :is(.gear:hover, .gear.on, .links a:hover, .links button:hover, .links button.copied) { color: #e64d00; }
+    .panel.light .bpm { background: rgba(0,0,0,.07); color: #606060; }
+    .panel.light .msg.error { color: #c00; }
+    .panel.light .svc svg { fill: #606060; }
+    .panel.light .svc.dragging { background: #e0e0e0; }
+  `;
+
+  // The top of the sidebar, as [parent, first element]. In narrow windows YouTube moves
+  // what is in the sidebar below the video.
+  function topOfSidebar() {
+    const shown = (node) => node?.getBoundingClientRect().width > 0;
+    const sidebar = document.querySelector('ytd-watch-flexy #secondary-inner');
+    const related = document.querySelector('ytd-watch-flexy #related');
+    if (shown(sidebar) && (!related || sidebar.contains(related))) return [sidebar, sidebar.firstElementChild];
+    return shown(related) ? [related.parentNode, related] : null;
+  }
+
+  function layOut({ host, root, els }) {
+    root.append(els.panel);
+    // YouTube can still rearrange its sidebar after the panel is in it. Should another
+    // extension want the first place too, this one gives in at some point.
+    let moves = 0;
+    const settle = () => {
+      const place = topOfSidebar();
+      host.style.cssText = place ? 'display: block; margin-bottom: 16px;' : 'display: none;';
+      els.panel.classList.toggle('light', !document.documentElement.hasAttribute('dark'));
+      if (!place) return;
+      const [parent, first] = place;
+      const inside = host.parentNode === parent;
+      if (inside && (host === first || host.nextElementSibling === first || moves >= 10)) return;
+      if (inside) moves += 1;
+      const scroll = els.body.scrollTop;
+      parent.insertBefore(host, first);
+      els.body.scrollTop = scroll;
+    };
+    return { settle };
+  }
+
+  return {
+    pageKey: () => videoOnPage() || location.pathname,
+    leave: (ui) => {
+      hiddenPlayer.close();
+      ui.unmount();
+    },
+    loadTrack,
+    // Most long videos are no DJ sets. YouTube knows which ones are music.
+    whyNotScan: (track) => (track.music ? null : 'YouTube does not list this as music, so it is only scanned when you ask.'),
+    openAudio,
+    seek,
+    position,
+    STYLE,
+    layOut,
+    listeningNote: ' Videos with ads take longer.',
+  };
+};

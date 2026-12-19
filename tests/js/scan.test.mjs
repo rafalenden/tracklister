@@ -39,7 +39,8 @@ async function setup({ identify = async () => song(), stored = {}, uploads = [],
     showMessage: (text, isError = false) => (panel.message = { text, isError }),
     showEntries: (entries) => (panel.entries = entries),
   });
-  api.setCurrent({ track: set, clientId: 'client' });
+  api.setCurrent(set);
+  api.setClientId('client');
   return { api, panel, statuses, sent, storage, labels: () => panel.actions.map((a) => a.label), playlists: () => resolved };
 }
 
@@ -396,7 +397,7 @@ describe('scanning', () => {
 
   test('a page without a client id shows an error', async () => {
     const s = await setup();
-    s.api.setCurrent({ track, clientId: null });
+    s.api.setClientId(null);
     await s.api.scan(track);
     assert.match(s.panel.message.text, /client id/);
     assert.deepEqual(s.labels(), ['Try again']);

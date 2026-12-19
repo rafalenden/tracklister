@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { readWebext, run } from './load.mjs';
 
-describe('page.js', () => {
+describe('soundcloud-page.js', () => {
   function setup() {
     let receive;
     const replies = [];
@@ -17,7 +17,7 @@ describe('page.js', () => {
         return 'played';
       }
     }
-    run(readWebext('page.js'), { window, HTMLMediaElement, location: { origin: 'https://soundcloud.com' } });
+    run(readWebext('soundcloud-page.js'), { window, HTMLMediaElement, location: { origin: 'https://soundcloud.com' } });
     const seek = (data, source = window) => {
       receive({ source, data: { tracklister: 'seek', id: 'x', ...data } });
       return replies.pop();

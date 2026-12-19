@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tracklister",
-  "description": "Identifies the tracks in a SoundCloud DJ set with Shazam, without playing it.",
+  "description": "Identifies the tracks in a SoundCloud or YouTube DJ set with Shazam, without playing it.",
   "version": "1.0",
   "icons": {
     "48": "images/icon-48.png",
@@ -17,16 +17,28 @@
   "content_scripts": [
     {
       "matches": ["*://soundcloud.com/*"],
-      "js": ["page.js"],
+      "js": ["soundcloud-page.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
+      "matches": ["*://www.youtube.com/*"],
+      "js": ["youtube-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
       "matches": ["*://soundcloud.com/*"],
-      "js": ["content.js"],
+      "js": ["soundcloud.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://www.youtube.com/*"],
+      "js": ["youtube.js", "content.js"],
       "run_at": "document_idle"
     }
   ],
   "permissions": ["nativeMessaging", "storage"],
-  "host_permissions": ["*://soundcloud.com/*"]
+  "host_permissions": ["*://soundcloud.com/*", "*://www.youtube.com/*"]
 }

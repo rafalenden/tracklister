@@ -6,7 +6,7 @@ const ORIGIN = 'https://soundcloud.com';
 const track = { permalink_url: `${ORIGIN}/user/set`, duration: 3600 * 1000 };
 const clockText = (s) => `Current time: ${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-// A pretend SoundCloud player. `direct` is whether page.js can reach the audio
+// A pretend SoundCloud player. `direct` is whether soundcloud-page.js can reach the audio
 // element; `lag` is how many seconds short the progress bar lands; `drawn` is
 // whether the page already shows its play button; `blocked` is the browser
 // refusing to start audio; `frame` is the address of the iframe that holds the
@@ -187,8 +187,7 @@ describe('timestamps on the page', () => {
         },
       },
     });
-    api.setCurrent({ track: { duration: duration * 1000 } });
-    api.linkifyTimestamps();
+    api.linkifyTimestamps({ duration: duration * 1000 }, () => {});
     return result;
   }
 

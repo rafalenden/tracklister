@@ -2,8 +2,8 @@
 //  TrackIdentifier.swift
 //  Tracklister Extension
 //
-//  Downloads a short slice of an HLS audio stream, decodes it, and matches it
-//  against the Shazam catalogue with ShazamKit.
+//  Downloads a short slice of an HLS audio stream (or is handed one), decodes
+//  it, and matches it against the Shazam catalogue with ShazamKit.
 //
 
 import AVFoundation
@@ -42,16 +42,11 @@ enum TrackIdentifier {
     /// returns a JSON-compatible reply.
     static func handle(_ message: [String: Any]) async -> [String: Any] {
         do {
-            let segments = try (message["segments"] as? [String] ?? []).map(validatedURL)
-            guard !segments.isEmpty, segments.count <= 12 else {
-                throw IdentifyError(message: "Expected between 1 and 12 audio segments.")
-            }
-            let initURL = try (message["init"] as? String).map(validatedURL)
             let ext = (message["ext"] as? String) == "mp3" ? "mp3" : "mp4"
             let window = min(12, max(3, (message["window"] as? NSNumber)?.doubleValue ?? 12))
             let skip = max(0, (message["skip"] as? NSNumber)?.doubleValue ?? 0)
 
-            let audio = try await download(initURL: initURL, segments: segments)
+            let audio = try await slice(message)
             var reply: [String: Any] = ["ok": true]
             /// Adds the tempo of the slice, if it has a steady beat.
             func measure(_ samples: [Float]) {
@@ -105,6 +100,25 @@ enum TrackIdentifier {
         } catch {
             return ["ok": false, "error": describe(error)]
         }
+    }
+
+    /// Largest slice that is accepted in a message: far more than a minute of audio.
+    private static let largestSlice = 8_000_000
+
+    /// The audio file a message is about: sent along with it, or else downloaded.
+    private static func slice(_ message: [String: Any]) async throws -> Data {
+        if let encoded = message["audio"] as? String {
+            guard encoded.utf8.count <= largestSlice, let audio = Data(base64Encoded: encoded), !audio.isEmpty else {
+                throw IdentifyError(message: "The audio in the message could not be read.")
+            }
+            return audio
+        }
+        let segments = try (message["segments"] as? [String] ?? []).map(validatedURL)
+        guard !segments.isEmpty, segments.count <= 12 else {
+            throw IdentifyError(message: "Expected between 1 and 12 audio segments.")
+        }
+        let initURL = try (message["init"] as? String).map(validatedURL)
+        return try await download(initURL: initURL, segments: segments)
     }
 
     // MARK: - Download
