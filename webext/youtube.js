@@ -238,15 +238,15 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
     .panel :is(.row, .actions) { border-top-color: rgba(255,255,255,.1); }
     .panel :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(255,255,255,.1); }
     .panel button:not(.primary, .gear, .art, .links button):hover { background: rgba(255,255,255,.2); }
-    .panel.light { color: #0f0f0f; background: #f2f2f2; }
+    .panel.light { color: #0f0f0f; background: #f2f2f2; --mark: #303030; --mark-hover: #0f0f0f; --mark-ink: #fff; --mark-tint: rgba(0,0,0,.1); }
     .panel.light button:not(.primary, .art) { color: #0f0f0f; }
     .panel.light :is(.row, .actions) { border-top-color: rgba(0,0,0,.1); }
     .panel.light :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(0,0,0,.06); }
     .panel.light button:not(.primary, .gear, .art, .links button):hover { background: rgba(0,0,0,.12); }
     .panel.light .row:hover { background: rgba(0,0,0,.05); }
-    .panel.light .row.current { background: rgba(255,85,0,.14); }
+    .panel.light .row.current { background: var(--mark-tint); }
     .panel.light :is(.status, .artist, .msg, .gear, .links a, .links button, .settings h4) { color: #606060; }
-    .panel.light :is(.gear:hover, .gear.on, .links a:hover, .links button:hover, .links button.copied) { color: #e64d00; }
+    .panel.light :is(.gear:hover, .gear.on, .links a:hover, .links button:hover, .links button.copied) { color: var(--mark-hover); }
     .panel.light .bpm { background: rgba(0,0,0,.07); color: #606060; }
     .panel.light .msg.error { color: #c00; }
     .panel.light .svc svg { fill: #606060; }

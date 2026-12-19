@@ -383,15 +383,18 @@
       .map(({ id }) => [id, urls[id], titles[id] ?? (exact.has(id) ? id : `Search on ${id}`)]);
   }
 
-  // How the panel looks on every site. Each adds its own style to it.
+  // How the panel looks on every site. Each adds its own style to it. No colour here
+  // belongs to one of them: what stands out does so in greys.
   const STYLE = `
     :host { all: initial; }
     .panel {
       position: relative; display: flex; flex-direction: column; overflow: hidden;
       font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #f2f2f2;
+      /* What stands out, the same pointed at, what is written on it, and its tint behind a row. */
+      --mark: #e6e6e6; --mark-hover: #fff; --mark-ink: #0f0f0f; --mark-tint: rgba(255,255,255,.13);
     }
     header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; user-select: none; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: #f50; flex: none; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--mark); flex: none; }
     .dot.busy { animation: pulse 1s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .25; } }
     .title { font-weight: 600; }
@@ -401,10 +404,10 @@
       padding: 4px 9px; cursor: pointer;
     }
     button:hover { background: #444; }
-    button.primary { background: #f50; }
-    button.primary:hover { background: #ff6a1f; }
+    button.primary { background: var(--mark); color: var(--mark-ink); }
+    button.primary:hover { background: var(--mark-hover); }
     .bar { height: 2px; background: #333; }
-    .bar > i { display: block; height: 100%; width: 0; background: #f50; transition: width .2s; }
+    .bar > i { display: block; height: 100%; width: 0; background: var(--mark); transition: width .2s; }
     .body, .settings { overflow-y: auto; overscroll-behavior: contain; }
     .msg { padding: 16px; color: #c8c8c8; }
     .msg.error { color: #ff8a80; }
@@ -412,7 +415,7 @@
     /* A live stream cannot be moved to a song. */
     .panel.live .row { cursor: default; }
     .row:hover { background: rgba(255,255,255,.05); }
-    .row.current { background: rgba(255,85,0,.16); box-shadow: inset 3px 0 #f50; }
+    .row.current { background: var(--mark-tint); box-shadow: inset 3px 0 var(--mark); }
     .row.weak .song, .row.weak .artist, .row.weak .bpm, .row.weak .art img, .row.weak .art svg { opacity: .6; }
     .art { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0;
       border-radius: 4px; overflow: hidden; }
@@ -445,10 +448,10 @@
     /* No gaps in between: those would jump to the song. */
     .links a, .links button { display: inline-flex; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
     .links button { background: none; border-radius: 0; }
-    .links a:hover, .links button:hover, .links button.copied { color: #f50; }
+    .links a:hover, .links button:hover, .links button.copied { color: var(--mark-hover); }
     .links svg { width: 14px; height: 14px; fill: currentColor; display: block; }
     .gear { background: none; padding: 2px 4px; display: flex; color: #a0a0a0; }
-    .gear:hover, .gear.on { background: none; color: #f50; }
+    .gear:hover, .gear.on { background: none; color: var(--mark-hover); }
     .gear svg { width: 15px; height: 15px; fill: currentColor; display: block; }
     .settings { display: none; padding: 6px 0; }
     .panel.configuring .settings { display: block; }
@@ -461,9 +464,9 @@
     .svc svg { width: 15px; height: 15px; fill: #c8c8c8; flex: none; }
     .svc .grip { display: flex; padding: 5px 6px; cursor: grab; touch-action: none; }
     .svc .grip svg { fill: #6f6f6f; }
-    .svc .grip:hover svg, .svc.dragging .grip svg { fill: #f50; }
+    .svc .grip:hover svg, .svc.dragging .grip svg { fill: var(--mark-hover); }
     .svc.dragging .grip { cursor: grabbing; }
-    .svc input { accent-color: #f50; margin: 0; }
+    .svc input { accent-color: var(--mark); margin: 0; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
     .actions:empty { display: none; }
