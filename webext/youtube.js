@@ -1,9 +1,10 @@
 // What Tracklister needs to know about YouTube: which videos are sets, how to get at
-// the audio of a video, how to move the player, and where the panel goes in the
-// sidebar. content.js calls this and says what the functions at the end are for.
+// the audio of a video or a live stream, how to move the player, and where the panel
+// goes in the sidebar. content.js calls this
+// and says what the functions at the end are for.
 'use strict';
 
-globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
+globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
   // ----------------------------------------------------------------- the video
 
   // The video that is being watched on YouTube, or null on other pages.
@@ -35,7 +36,8 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
   //   - YouTube itself has found a few songs in the video;
   //   - the description has a tracklist with times;
   //   - it is music of half an hour or more that is called a mix or a set.
-  // Concerts, albums and such only pass by the first two. Live streams have no panel.
+  // Concerts, albums and such only pass by the first two. A live stream has none of
+  // this yet: there it is enough that YouTube lists it as music.
 
   const SET_WORDS = new Set(['mix', 'mixed', 'mixes', 'mixtape', 'megamix', 'minimix', 'set', 'sets', 'liveset', 'dj', 'b2b']);
   const SET_WORDS_FROM = 30 * 60; // seconds; shorter ones are mostly a "radio mix" of one song
@@ -49,12 +51,16 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
     (description ?? '').split(/\r?\n/).filter((line) => line.length <= 150 && /^.+? [-–—] .+$/.test(line.match(TIMED)?.[1].trim() ?? '')).length;
 
   function isSet(video) {
-    if (video.live || video.upcoming) return false;
+    if (video.upcoming) return false;
+    if (video.live) return !!video.music;
     if (video.seconds < CFG.autoMinDuration) return false;
     if (video.songs >= 3 || timedSongs(video.description) >= 5) return true;
     const music = video.music || video.songs >= 1;
     return music && video.seconds >= SET_WORDS_FROM && wordsOf(video.title).some((word) => SET_WORDS.has(word));
   }
+
+  const liveId = (videoId) => `yt:${videoId}:live`;
+  let onLive = false; // whether the page is a live stream, which has the panel elsewhere
 
   // The video on the page as a track, once the player has it. Null if it is no set.
   async function loadVideo(videoId, alive) {
@@ -64,7 +70,12 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
     for (let i = 0; i < 60 && alive(); i++) {
       const video = await askForVideo();
       if (video?.id === videoId && (video.songs != null || --patience < 0)) {
-        return isSet(video) ? { id: `yt:${videoId}`, videoId, title: video.title, duration: video.seconds * 1000 } : null;
+        const track = { videoId, title: video.title };
+        onLive = video.live;
+        if (video.live) return isSet(video) ? { ...track, id: liveId(videoId), live: true } : null;
+        // What was listened to as a live stream is a set afterwards too.
+        const set = isSet(video) || (video.seconds > 0 && !video.upcoming && (await saved(liveId(videoId))));
+        return set ? { ...track, id: `yt:${videoId}`, duration: video.seconds * 1000 } : null;
       }
       await sleep(500);
     }
@@ -168,6 +179,34 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
     return { segments, duration: length, inOrder: true, slice };
   }
 
+  // ------------------------------------------------------------- a live stream
+  // There the audio comes from the player that is being watched: youtube-page.js keeps
+  // the last of what it was given.
+
+  let lastHeard = null; // where the last piece began, in the player's time
+
+  // The seconds that were just heard as { audio, skip, ext, time }, `time` being when
+  // they began on the clock, in seconds. Null while there is nothing new, as during an
+  // ad or while the player is paused, and { ended } once the stream is over.
+  async function hear(track) {
+    const heard = await ask('live', { video: track.videoId, seconds: CFG.window + 4 }, 2000);
+    if (heard?.error) throw new Error(heard.error);
+    if (heard?.ended) return { ended: true };
+    if (!heard?.data || (lastHeard !== null && Math.abs(heard.from - lastHeard) < 1)) return null;
+    lastHeard = heard.from;
+    return { audio: toBase64(heard.data), skip: Math.max(0, heard.from - heard.start), ext: 'mp4', time: Date.now() / 1000 - (heard.at - heard.from) };
+  }
+
+  // The video that a stream has become once it is over, as a track. Null while YouTube
+  // does not have it yet, which can take a while.
+  async function recordingOf(track) {
+    const page = await (await fetch(`/watch?v=${encodeURIComponent(track.videoId)}`)).text();
+    const about = new RegExp(String.raw`"videoDetails":\{"videoId":"${track.videoId}","title":"(?:[^"\\]|\\.)*","lengthSeconds":"(\d+)"(,"isLive":true)?`).exec(page);
+    const seconds = Number(about?.[1]);
+    if (!about || about[2] || !(seconds > 0)) return null;
+    return { id: `yt:${track.videoId}`, videoId: track.videoId, title: track.title, duration: seconds * 1000 };
+  }
+
   // ---------------------------------------------------------------- the player
 
   const mainVideo = () => document.querySelector('#movie_player video');
@@ -189,7 +228,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
     return true;
   }
 
-  const position = () => (adIsShowing() ? null : mainVideo()?.currentTime);
+  const position = (track) => (track.live || adIsShowing() ? null : mainVideo()?.currentTime);
 
   // ----------------------------------------------------------------- the panel
 
@@ -224,22 +263,30 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
     return shown(related) ? [related.parentNode, related] : null;
   }
 
+  // The chat of a live stream, if it has one that shows.
+  function liveChat() {
+    const chat = document.querySelector('ytd-watch-flexy #chat-container');
+    return chat?.getBoundingClientRect().height > 0 ? chat : null;
+  }
+
   function layOut({ host, root, els }) {
     root.append(els.panel);
     // YouTube can still rearrange its sidebar after the panel is in it. Should another
-    // extension want the first place too, this one gives in at some point.
+    // extension want the same place too, this one gives in at some point.
     let moves = 0;
     const settle = () => {
-      const place = topOfSidebar();
+      // On a live stream the chat comes first, and the panel right under it.
+      const chat = onLive ? liveChat() : null;
+      const place = chat ? [chat.parentNode, chat.nextElementSibling] : topOfSidebar();
       host.style.cssText = place ? 'display: block; margin-bottom: 16px;' : 'display: none;';
       els.panel.classList.toggle('light', !document.documentElement.hasAttribute('dark'));
       if (!place) return;
-      const [parent, first] = place;
+      const [parent, before] = place;
       const inside = host.parentNode === parent;
-      if (inside && (host === first || host.nextElementSibling === first || moves >= 10)) return;
+      if (inside && (host === before || host.nextElementSibling === before || moves >= 10)) return;
       if (inside) moves += 1;
       const scroll = els.body.scrollTop;
-      parent.insertBefore(host, first);
+      parent.insertBefore(host, before);
       els.body.scrollTop = scroll;
     };
     return { settle };
@@ -249,10 +296,14 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
     pageKey: () => videoOnPage() || location.pathname,
     leave: (ui) => {
       hiddenPlayer.close();
+      lastHeard = null;
+      onLive = false;
       ui.unmount();
     },
     loadTrack,
     openAudio,
+    hear,
+    recordingOf,
     seek,
     position,
     STYLE,

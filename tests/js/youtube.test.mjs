@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { loadContent, readWebext, run } from './load.mjs';
+import { fakeStorage, loadContent, readWebext, response, run } from './load.mjs';
 
 const ORIGIN = 'https://www.youtube.com';
 const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -21,9 +21,10 @@ const initOf = (codec = 'mp4a') => [
     box('mvex', box('trex', u32(0, 1, 1, 20, 0, 0)))
   ),
 ];
-// Ten seconds from `start`: 500 frames of 20 ms. `mark` is the sound.
-const fragment = (start, mark = start) => [
-  ...box('moof', box('traf', box('tfhd', u32(0, 1)), box('tfdt', u32(0, start * RATE)), box('trun', u32(0, 500)))),
+// Ten seconds from `start`: 500 frames of 20 ms. `mark` is the sound, and `number`
+// which piece of the file it says it is.
+const fragment = (start, mark = start, number = 1) => [
+  ...box('moof', box('mfhd', u32(0, number)), box('traf', box('tfhd', u32(0, 1)), box('tfdt', u32(0, start * RATE)), box('trun', u32(0, 500)))),
   ...box('mdat', [mark, mark, mark]),
 ];
 
@@ -156,18 +157,48 @@ describe('the hidden player', () => {
 });
 
 // youtube-page.js on the page that is being watched. `page` is what YouTube has loaded
-// for it, which arrives after the player has the video.
+// for it, which arrives after the player has the video. `state` can be changed
+// afterwards: { at, ad, over } is where the player is and what it shows.
 function watchedPage({ details, category = 'Music', page } = {}) {
   let receive;
   const answers = [];
   const window = { name: '', addEventListener: (_type, fn) => (receive = fn), postMessage: (msg) => answers.push(msg) };
   window.parent = window;
-  const player = { getPlayerResponse: () => ({ videoDetails: details, microformat: { playerMicroformatRenderer: { category } } }) };
+  class SourceBuffer {
+    timestampOffset = 0;
+    appendBuffer() {}
+    abort() {}
+    changeType() {}
+  }
+  class MediaSource {
+    readyState = 'open';
+    duration = 600;
+    addSourceBuffer() {
+      return new SourceBuffer();
+    }
+  }
+  window.MediaSource = MediaSource;
+  const state = { at: 0, ad: false, over: false };
+  const player = {
+    getPlayerResponse: () => ({ videoDetails: details, microformat: { playerMicroformatRenderer: { category } } }),
+    getPlayerState: () => (state.over ? 0 : 1),
+    classList: { contains: (name) => name === 'ad-showing' && state.ad },
+    querySelector: () => ({ currentTime: state.at }),
+  };
   const manager = { getCurrentData: () => page };
   const querySelector = (selector) => (selector === '#movie_player' ? player : selector === 'ytd-page-manager' ? manager : null);
-  run(readWebext('youtube-page.js'), { window, location: { origin: ORIGIN }, document: { querySelector } });
-  receive({ source: window, data: { tracklister: 'video?', id: 'q' } });
-  return { video: answers.pop().video };
+  run(readWebext('youtube-page.js'), { window, SourceBuffer, location: { origin: ORIGIN }, document: { querySelector } });
+  const ask = (data) => {
+    receive({ source: window, data: { id: 'q', ...data } });
+    return answers.pop();
+  };
+  // The player's buffer for audio in a format, in a media source of its own.
+  const audio = (type = 'audio/mp4; codecs="mp4a.40.2"') => {
+    const source = new MediaSource();
+    return { source, buffer: source.addSourceBuffer(type) };
+  };
+  const heard = (seconds = 16) => ask({ tracklister: 'live?', video: details.videoId, seconds });
+  return { video: ask({ tracklister: 'video?' }).video, state, ask, audio, heard };
 }
 // What YouTube has for a page: the cards under "Music" in the description, among others.
 const pageData = (videoId, ...lists) => ({
@@ -200,14 +231,97 @@ describe('the video being watched', () => {
   });
 });
 
-// A window on which youtube-page.js answers with `video`, or with what it returns.
-function pageWindow(video) {
+describe('a live stream being watched', () => {
+  const details = { videoId: 'abc', title: 'A station', lengthSeconds: '0', isLive: true };
+  // In a live stream every piece is a file of its own: it repeats the start of the
+  // file and says that it is the first piece.
+  const piece = (start) => new Uint8Array([...initOf(), ...fragment(start)]);
+  const add = (buffer, start) => buffer.appendBuffer(piece(start));
+  const playing = (...starts) => {
+    const page = watchedPage({ details });
+    const { buffer, source } = page.audio();
+    for (const start of starts) add(buffer, start);
+    return { ...page, buffer, source };
+  };
+
+  test('hands over what was just heard, as a file that plays by itself', () => {
+    const { state, heard } = playing(100, 110, 120, 130);
+    state.at = 128;
+    const { tracklister, id, from, start, at, data } = heard(16);
+    assert.deepEqual({ tracklister, id, from, start, at }, { tracklister: 'live', id: 'q', from: 112, start: 110, at: 128 });
+    // In the file the pieces are numbered.
+    assert.deepEqual([...new Uint8Array(data)], [...initOf(), ...fragment(110, 110, 1), ...fragment(120, 120, 2)]);
+  });
+
+  test('has nothing while too little was heard, during an ad, or for another video', () => {
+    const { state, heard, ask } = playing(100, 110, 120);
+    state.at = 105;
+    assert.equal(heard().data, undefined);
+    state.at = 128;
+    assert.ok(heard().data);
+    assert.equal(ask({ tracklister: 'live?', video: 'other', seconds: 16 }).data, undefined);
+    state.ad = true;
+    assert.equal(heard().data, undefined);
+  });
+
+  test('does not take a gap for sound', () => {
+    const { state, heard } = playing(100, 120);
+    state.at = 128;
+    assert.equal(heard().data, undefined);
+  });
+
+  test('keeps only the last minutes', () => {
+    const { state, heard } = playing(...Array.from({ length: 60 }, (_, i) => i * 10));
+    state.at = 100;
+    assert.equal(heard().data, undefined);
+    state.at = 590;
+    assert.ok(heard().data);
+  });
+
+  test('leaves out what the player is done with, such as an ad', () => {
+    const { state, heard, source, audio } = playing(100, 110, 120);
+    state.at = 128;
+    source.readyState = 'closed';
+    assert.equal(heard().data, undefined);
+    const next = audio();
+    for (const start of [100, 110, 120]) add(next.buffer, start);
+    assert.ok(heard().data);
+  });
+
+  test('says when the stream is over', () => {
+    const { state, heard } = playing(100, 110, 120);
+    state.over = true;
+    assert.equal(heard().ended, true);
+  });
+
+  test('says when the sound is in a format that cannot be read', () => {
+    const page = watchedPage({ details });
+    page.audio('audio/webm; codecs="opus"').buffer.appendBuffer(new Uint8Array([1, 2, 3]));
+    page.state.at = 128;
+    assert.match(page.heard().error, /cannot be analysed/);
+  });
+
+  test('records nothing of a video that is not live', () => {
+    const page = watchedPage({ details: { ...details, isLive: false, lengthSeconds: '3600' } });
+    const { buffer } = page.audio();
+    for (const start of [100, 110, 120]) add(buffer, start);
+    page.state.at = 128;
+    assert.deepEqual(page.heard(), { tracklister: 'live', id: 'q', data: undefined });
+  });
+});
+
+// A window on which youtube-page.js answers with `video`, or with what it returns. When
+// asked about a live stream it answers with what `heard` returns.
+function pageWindow(video, heard = () => ({})) {
   const listeners = new Set();
   const window = {
     addEventListener: (_type, fn) => listeners.add(fn),
     removeEventListener: (_type, fn) => listeners.delete(fn),
-    postMessage: ({ id }) => {
-      const data = { tracklister: 'video', id, video: typeof video === 'function' ? video() : video };
+    postMessage: ({ tracklister, id, ...asked }) => {
+      const data =
+        tracklister === 'live?'
+          ? { tracklister: 'live', id, ...heard(asked) }
+          : { tracklister: 'video', id, video: typeof video === 'function' ? video() : video };
       for (const fn of [...listeners]) fn({ source: window, origin: ORIGIN, data });
     },
   };
@@ -230,9 +344,23 @@ describe('a YouTube page', () => {
     const load = async (video) => (await onYouTube({ window: pageWindow(video) })).loadVideo('abc', () => true);
     assert.deepEqual(await load({ ...video, songs: 8 }), { id: 'yt:abc', videoId: 'abc', title: video.title, duration: 3600e3 });
     assert.equal(await load(video), null);
-    assert.equal(await load({ ...video, songs: 8, live: true }), null);
-    assert.equal(await load({ ...video, songs: 8, upcoming: true }), null);
     assert.equal(await load({ ...video, songs: 8, id: 'previous' }), null);
+  });
+
+  test('gives a live stream as a track of its own, if it is music', async () => {
+    const load = async (video) => (await onYouTube({ window: pageWindow(video) })).loadVideo('abc', () => true);
+    const stream = { ...video, seconds: 0, live: true };
+    assert.deepEqual(await load(stream), { id: 'yt:abc:live', videoId: 'abc', title: video.title, live: true });
+    assert.equal(await load({ ...stream, music: false, title: 'Tennis live: set 3' }), null);
+    assert.equal(await load({ ...stream, live: false, upcoming: true }), null);
+  });
+
+  test('takes what was listened to as a live stream for a set afterwards', async () => {
+    const storage = fakeStorage({ 'tl1:yt:abc:live': { v: 5, live: true, samples: [] } });
+    const load = async (id, options) => (await onYouTube({ window: pageWindow({ ...video, id }), ...options })).loadVideo(id, () => true);
+    assert.deepEqual(await load('abc', { storage }), { id: 'yt:abc', videoId: 'abc', title: video.title, duration: 3600e3 });
+    assert.equal(await load('other', { storage }), null);
+    assert.equal(await load('abc'), null);
   });
 
   test('waits for what YouTube found in the video, but not forever', async () => {
@@ -244,6 +372,44 @@ describe('a YouTube page', () => {
 
     const unknown = await onYouTube({ window: pageWindow({ ...video, songs: null, description: tracklist }) });
     assert.equal((await unknown.loadVideo('abc', () => true)).videoId, 'abc');
+  });
+
+  test('has the panel under the chat on a live stream', async () => {
+    const chat = { name: 'chat', height: 500 };
+    const sidebar = {
+      children: [{ name: 'panels' }, chat, { name: 'related' }],
+      getBoundingClientRect: () => ({ width: 400 }),
+      contains: () => true,
+      get firstElementChild() {
+        return this.children[0];
+      },
+      insertBefore(node, before) {
+        this.children = this.children.filter((x) => x !== node);
+        this.children.splice(this.children.indexOf(before), 0, node);
+        node.parentNode = this;
+      },
+    };
+    const after = (node) => sidebar.children[sidebar.children.indexOf(node) + 1];
+    Object.assign(chat, { parentNode: sidebar, getBoundingClientRect: () => ({ height: chat.height }), get nextElementSibling() { return after(chat); } });
+    const querySelector = (s) => (s.endsWith('#secondary-inner') ? sidebar : s.endsWith('#chat-container') ? chat : null);
+    const document = { cookie: '', querySelector, querySelectorAll: () => [], documentElement: { hasAttribute: () => true } };
+    const host = { style: {}, get nextElementSibling() { return sidebar.children.includes(host) ? after(host) : null; } };
+    const names = () => sidebar.children.map((x) => (x === host ? 'tracklist' : x.name));
+    const lay = async (video) => {
+      sidebar.children = sidebar.children.filter((x) => x !== host);
+      delete host.parentNode;
+      const api = await onYouTube({ document, window: pageWindow(video) });
+      await api.loadVideo('abc', () => true);
+      const { settle } = api.site.layOut({ host, root: { append() {} }, els: { panel: { classList: { toggle() {} } }, body: {} } });
+      settle();
+      settle();
+      return names();
+    };
+    assert.deepEqual(await lay({ ...video, seconds: 0, live: true }), ['panels', 'chat', 'tracklist', 'related']);
+    assert.deepEqual(await lay({ ...video, songs: 8 }), ['tracklist', 'panels', 'chat', 'related']);
+    // A stream without a chat has it on top like any video.
+    chat.height = 0;
+    assert.deepEqual(await lay({ ...video, seconds: 0, live: true }), ['tracklist', 'panels', 'chat', 'related']);
   });
 
   test('is a set when YouTube found a few songs in it', async () => {
@@ -275,6 +441,45 @@ describe('a YouTube page', () => {
     assert.equal(called('How to mix concrete', { music: false }), false);
     assert.equal(called('A Song (Extended Mix)', { seconds: 1500 }), false);
     assert.equal(called('Relaxing Sleep Music', { seconds: 36000 }), false);
+  });
+
+  test('hands over what was just heard of a live stream, once', async () => {
+    const pieces = [{}, { from: 112, start: 110, at: 128, data: new Uint8Array([1, 2, 3]).buffer }];
+    const asked = [];
+    const { site } = await onYouTube({ window: pageWindow(null, (question) => (asked.push(question), pieces[0])) });
+    const track = { videoId: 'abc', live: true };
+    assert.equal(await site.hear(track), null);
+    assert.deepEqual(asked[0], { video: 'abc', seconds: 16 });
+    pieces.shift();
+    const before = Date.now() / 1000;
+    const { time, ...slice } = await site.hear(track);
+    assert.deepEqual(slice, { audio: 'AQID', skip: 2, ext: 'mp4' });
+    // It began 16 seconds ago.
+    assert.ok(time >= before - 16 && time <= Date.now() / 1000 - 16);
+    // While the player stands still, as when it is paused, there is nothing new.
+    assert.equal(await site.hear(track), null);
+    pieces[0] = { ...pieces[0], from: 142, start: 140, at: 158 };
+    assert.equal((await site.hear(track)).skip, 2);
+  });
+
+  test('says when a live stream is over or cannot be read', async () => {
+    const hearing = async (answer) => (await onYouTube({ window: pageWindow(null, () => answer) })).site.hear({ videoId: 'abc' });
+    assert.deepEqual(await hearing({ ended: true }), { ended: true });
+    await assert.rejects(hearing({ error: 'No good.' }), /No good/);
+  });
+
+  test('finds the video that a live stream has become', async () => {
+    const page = (details) => `<script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"abc","title":"A \\"great\\" set","lengthSeconds":${details},"keywords":[]}};</script>{"videoDetails":{"videoId":"other","title":"x","lengthSeconds":"99"}`;
+    const requests = [];
+    const recordingOf = async (details) => {
+      const fetch = async (url) => (requests.push(url), response(page(details)));
+      return (await onYouTube({ fetch })).site.recordingOf({ videoId: 'abc', title: 'A station', live: true });
+    };
+    assert.deepEqual(await recordingOf('"7200"'), { id: 'yt:abc', videoId: 'abc', title: 'A station', duration: 7200e3 });
+    assert.deepEqual(requests, ['/watch?v=abc']);
+    assert.equal(await recordingOf('"0","isLive":true'), null);
+    assert.equal(await recordingOf('"7200","isLive":true'), null);
+    assert.equal(await recordingOf('"0"'), null);
   });
 
   test('is sampled from beginning to end', async () => {
@@ -327,6 +532,7 @@ describe('a YouTube page', () => {
     }
     assert.equal(restored, 10);
   });
+
 });
 
 test('both sites have everything that content.js calls', async () => {
@@ -335,4 +541,6 @@ test('both sites have everything that content.js calls', async () => {
     for (const name of needed) assert.equal(typeof site[name], 'function', name);
     assert.equal(typeof site.STYLE, 'string');
   }
+  // Only YouTube gives live tracks, which need these.
+  for (const name of ['hear', 'recordingOf']) assert.equal(typeof (await onYouTube()).site[name], 'function', name);
 });

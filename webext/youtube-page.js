@@ -1,8 +1,9 @@
 // Runs inside YouTube's own page (not the extension's isolated world) so it can
 // talk to the player. On the page that is being watched it tells which video that
-// is and what YouTube knows about it. The content script also opens the same page
-// in a hidden frame, where this jumps through the video and hands over the audio
-// that the player loads. Nothing is ever played there.
+// is and what YouTube knows about it, and of a live stream it hands over the audio
+// that was just heard. The content script also opens the same page in a hidden
+// frame, where this jumps through the video and hands over the audio that the
+// player loads. Nothing is ever played there.
 (() => {
   'use strict';
 
@@ -53,38 +54,38 @@
     };
   }
 
-  if (window.name !== 'tracklister-audio' || window.parent === window) {
-    window.addEventListener('message', (event) => {
-      if (event.source !== window || event.data?.tracklister !== 'video?') return;
-      window.postMessage({ tracklister: 'video', id: event.data.id, video: describeForPanel() }, location.origin);
-    });
-    return;
-  }
-
-  // ------------------------------------------------------- the hidden frame
-
-  // Like a browser that does not allow autoplay. The player loads audio all the same.
-  HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('Not allowed here', 'NotAllowedError'));
-
-  // Of the formats YouTube has, macOS can only decode AAC from a file.
-  const readable = (type) => !/^audio\//.test(type) || /mp4a/.test(type);
+  const inFrame = window.name === 'tracklister-audio' && window.parent !== window;
   const sources = [window.MediaSource, window.ManagedMediaSource].filter(Boolean);
-  for (const Source of sources) {
-    if (!Object.hasOwn(Source, 'isTypeSupported')) continue;
-    const original = Source.isTypeSupported;
-    Source.isTypeSupported = function isTypeSupported(type) {
-      return readable(type) && original.call(this, type);
-    };
+
+  if (inFrame) {
+    // Like a browser that does not allow autoplay. The player loads audio all the same.
+    HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('Not allowed here', 'NotAllowedError'));
+
+    // Of the formats YouTube has, macOS can only decode AAC from a file.
+    const readable = (type) => !/^audio\//.test(type) || /mp4a/.test(type);
+    for (const Source of sources) {
+      if (!Object.hasOwn(Source, 'isTypeSupported')) continue;
+      const original = Source.isTypeSupported;
+      Source.isTypeSupported = function isTypeSupported(type) {
+        return readable(type) && original.call(this, type);
+      };
+    }
   }
+
+  // ---------------------------------------------------------- the recorder
+  // Keeps the audio that the player is given. In the hidden frame that is all of it.
+  // On the page that is being watched it is the last minutes of a live stream, and
+  // nothing of other videos.
 
   // Where each audio buffer of the player is: what it was given of a box that is not
   // complete yet, and the recording that the rest goes to.
   const tapes = new Map();
   // All audio so far, as { length, init, timescale, frameLength, protected, size,
-  // parts: [{ start, end, data }] }. The player starts a new buffer after every ad,
-  // which carries on with the recording of the same stream.
+  // parts: [{ start, end, data }] }. In the hidden frame the player starts a new buffer
+  // after every ad, which carries on with the recording of the same stream.
   const recordings = [];
   const MAX_BYTES = 150e6; // far more than the player itself keeps
+  const LIVE_SECONDS = 300; // what is kept of a live stream: the player can be well ahead of what is heard
 
   const join = (a, b) => {
     const out = new Uint8Array(a.length + b.length);
@@ -115,7 +116,7 @@
     path.reduce((found, type) => found && [...boxesIn(found)].find((b) => b.type === type)?.body, bytes);
 
   function recordingOf(init, moov, length) {
-    const known = recordings.find((r) => same(r.init, init) && Math.abs(r.length - length) <= 3);
+    const known = inFrame && recordings.find((r) => same(r.init, init) && Math.abs(r.length - length) <= 3);
     if (known) return known;
     const mdhd = viewOf(inside(moov, 'trak', 'mdia', 'mdhd'));
     const trex = inside(moov, 'mvex', 'trex');
@@ -129,7 +130,7 @@
       size: 0,
       parts: [],
     };
-    recordings.push(recording);
+    if (inFrame) recordings.push(recording);
     return recording;
   }
 
@@ -167,7 +168,14 @@
       used += all.length;
       if (type === 'ftyp') tape.head = all.slice();
       else if (type === 'moov') {
-        tape.recording = recordingOf(join(tape.head, all), body, tape.source.duration);
+        // Of what is being watched, only live streams are kept.
+        if (!inFrame && !describeVideo()?.live) {
+          tape.dropped = true;
+          return;
+        }
+        // A live stream repeats this with every piece.
+        const init = join(tape.head, all);
+        if (!tape.recording || !same(tape.recording.init, init)) tape.recording = recordingOf(init, body, tape.source.duration);
       } else if (type === 'moof') tape.moof = all.slice();
       else if (type === 'mdat' && tape.moof && tape.recording) {
         const { recording } = tape;
@@ -177,24 +185,33 @@
         if (recording.parts.some((p) => Math.abs(p.start - start - offset) < 0.01)) continue;
         recording.parts.push({ start: start + offset, end: end + offset, data });
         recording.size += data.length;
-        while (recording.size > MAX_BYTES) recording.size -= recording.parts.shift().data.length;
+        while (recording.size > MAX_BYTES || (!inFrame && recording.parts[0].end < end + offset - LIVE_SECONDS)) {
+          recording.size -= recording.parts.shift().data.length;
+        }
       }
     }
     tape.rest = tape.rest.slice(used);
   }
 
+  // `unreadable` is audio in a format that macOS cannot decode from a file.
   const startTape = (buffer, source, type) => {
-    if (/^audio\/mp4/.test(type)) {
-      const empty = new Uint8Array();
-      tapes.set(buffer, { source, recording: null, head: empty, moof: null, rest: empty });
-    } else tapes.delete(buffer);
+    // What the player is done with is forgotten, as the page stays open for long.
+    if (!inFrame) for (const [old, tape] of tapes) if (tape.source?.readyState === 'closed') tapes.delete(old);
+    const empty = new Uint8Array();
+    if (/^audio\/mp4/.test(type)) tapes.set(buffer, { source, recording: null, head: empty, moof: null, rest: empty });
+    else if (!inFrame && /^audio\//.test(type)) tapes.set(buffer, { source, unreadable: true });
+    else tapes.delete(buffer);
   };
   for (const Source of sources) {
     if (!Object.hasOwn(Source.prototype, 'addSourceBuffer')) continue;
     const original = Source.prototype.addSourceBuffer;
     Source.prototype.addSourceBuffer = function addSourceBuffer(type) {
       const buffer = original.call(this, type);
-      startTape(buffer, this, type);
+      try {
+        startTape(buffer, this, type);
+      } catch {
+        // The player goes on, without a recording.
+      }
       return buffer;
     };
   }
@@ -202,9 +219,10 @@
   SourceBuffer.prototype.appendBuffer = function (data) {
     const result = appendBuffer.call(this, data);
     const tape = tapes.get(this);
-    if (tape) {
+    if (tape && !tape.unreadable) {
       try {
         record(tape, ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data), this.timestampOffset);
+        if (tape.dropped) tapes.delete(this);
       } catch {
         tape.rest = new Uint8Array();
       }
@@ -213,13 +231,80 @@
   };
   SourceBuffer.prototype.abort = function () {
     const tape = tapes.get(this);
-    if (tape) [tape.rest, tape.moof] = [new Uint8Array(), null];
+    if (tape && !tape.unreadable) [tape.rest, tape.moof] = [new Uint8Array(), null];
     return abort.call(this);
   };
   SourceBuffer.prototype.changeType = function (type) {
     changeType.call(this, type);
-    startTape(this, tapes.get(this)?.source, type);
+    try {
+      startTape(this, tapes.get(this)?.source, type);
+    } catch {
+      // As above.
+    }
   };
+
+  // The parts of a recording with `from` to `to` seconds, or null if there is a gap
+  // before `need`.
+  function partsFor(recording, from, to, need = to) {
+    const parts = recording.parts.filter((p) => p.end > from && p.start < to).sort((a, b) => a.start - b.start);
+    let until = from;
+    for (const p of parts) if (p.start <= until + 0.1) until = Math.max(until, p.end);
+    return parts.length && parts[0].start <= from + 0.1 && until >= need ? parts : null;
+  }
+  const fileOf = (recording, parts) => parts.reduce((all, p) => join(all, p.data), recording.init);
+
+  // The same for a live stream. There every piece is a file of its own and counts as
+  // the first, and a decoder leaves out all but one of those. So they are numbered.
+  function liveFileOf(recording, parts) {
+    const numbered = parts.map((p, i) => {
+      const data = p.data.slice();
+      const mfhd = inside(data, 'moof', 'mfhd');
+      if (mfhd?.length >= 8) viewOf(mfhd).setUint32(4, i + 1);
+      return { data };
+    });
+    return fileOf(recording, numbered);
+  }
+
+  // ------------------------------------------------- the page being watched
+
+  // The last `seconds` that were heard of the live stream `video`, as
+  // { from, start, at, data }: an MP4 file that starts at `start`, of which the part
+  // from `from` up to `at`, where the player is, is meant. Without `data` while there
+  // is nothing to hand over, such as during an ad. Times are the player's own.
+  function lastHeard(video, seconds) {
+    const playing = player()?.querySelector?.('video');
+    if (!playing || describeVideo()?.id !== video) return {};
+    if (player().getPlayerState?.() === 0) return { ended: true };
+    if (player().classList.contains('ad-showing')) return {};
+    const at = playing.currentTime;
+    const from = at - seconds;
+    const open = [...tapes.values()].filter((tape) => tape.source?.readyState !== 'closed');
+    for (const { recording } of open) {
+      // Up to where the player is: a part is added whole, some seconds ahead.
+      const parts = recording && partsFor(recording, from, at, at - 0.1);
+      if (!parts) continue;
+      if (recording.protected) return { error: 'This stream is copy-protected and cannot be analysed.' };
+      return { from, start: parts[0].start, at, data: liveFileOf(recording, parts) };
+    }
+    if (open.length && open.every((tape) => tape.unreadable)) return { error: 'The sound of this stream is in a format that cannot be analysed.' };
+    return {};
+  }
+
+  if (!inFrame) {
+    window.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (event.source !== window) return;
+      if (msg?.tracklister === 'video?') {
+        window.postMessage({ tracklister: 'video', id: msg.id, video: describeForPanel() }, location.origin);
+      } else if (msg?.tracklister === 'live?') {
+        const { data, ...heard } = lastHeard(msg.video, msg.seconds);
+        window.postMessage({ tracklister: 'live', id: msg.id, ...heard, data: data?.buffer }, location.origin, data ? [data.buffer] : []);
+      }
+    });
+    return;
+  }
+
+  // ------------------------------------------------------- the hidden frame
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -228,13 +313,11 @@
   function recorded(from, to, length) {
     for (const recording of recordings) {
       if (!(Math.abs(recording.length - length) <= 3)) continue;
-      const parts = recording.parts.filter((p) => p.end > from && p.start < to).sort((a, b) => a.start - b.start);
-      let until = from;
-      for (const p of parts) if (p.start <= until + 0.1) until = Math.max(until, p.end);
       // The sound can end slightly before the picture does.
-      if (!parts.length || parts[0].start > from + 0.1 || until < Math.min(to, length - 2)) continue;
+      const parts = partsFor(recording, from, to, Math.min(to, length - 2));
+      if (!parts) continue;
       if (recording.protected) throw new Error('This video is copy-protected and cannot be analysed.');
-      return { start: parts[0].start, data: parts.reduce((all, p) => join(all, p.data), recording.init) };
+      return { start: parts[0].start, data: fileOf(recording, parts) };
     }
     return null;
   }

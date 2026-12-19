@@ -23,7 +23,7 @@ export function fakeStorage(initial = {}) {
 
 const EXPORTS = [
   'CFG', 'prefs', 'ui', 'site', 'fmtTime', 'planSamples', 'buildTracklist', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
-  'SERVICE_IDS', 'songLink', 'serviceLinks', 'seekTo', 'toText', 'scan', 'onPage',
+  'SERVICE_IDS', 'songLink', 'serviceLinks', 'seekTo', 'toText', 'scan', 'listen', 'clockTime', 'onPage',
 ];
 // The same for the script of each site.
 const SITES = {

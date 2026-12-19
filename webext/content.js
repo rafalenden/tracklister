@@ -16,10 +16,16 @@
     blend: 150, // seconds a song may play underneath another before Shazam names it
     lead: 40, // a song heard within this many seconds of its beginning was played from there
     cachePrefix: 'tl1:',
+    liveKeep: 12 * 3600, // seconds that the songs of a live stream are remembered
+    liveRetry: 3000, // ms until a live stream is asked again when it had nothing new
+    recordingAfter: 2 * 60e3, // ms after a stream ended until its recording is first looked for,
+    recordingEvery: 5 * 60e3, // then between looks,
+    recordingTries: 24, // and how often
   };
 
   let runId = 0;
   let current = null; // the track on the page
+  let nowPlaying = null; // of a live stream: when the song that plays right now was heard last
 
   // ---------------------------------------------------------------- helpers
 
@@ -31,6 +37,8 @@
     return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
   };
 
+  // The time of day of a moment given in seconds, as on a clock: "18:05".
+  const clockTime = (sec) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const el = (tag, cls, text) => {
@@ -401,6 +409,8 @@
     .msg { padding: 16px; color: #c8c8c8; }
     .msg.error { color: #ff8a80; }
     .row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; border-top: 1px solid #2c2c2c; }
+    /* A live stream cannot be moved to a song. */
+    .panel.live .row { cursor: default; }
     .row:hover { background: rgba(255,255,255,.05); }
     .row.current { background: rgba(255,85,0,.16); box-shadow: inset 3px 0 #f50; }
     .row.weak .song, .row.weak .artist, .row.weak .bpm, .row.weak .art img, .row.weak .art svg { opacity: .6; }
@@ -469,17 +479,24 @@
   //   pageKey()               tells one page from another, whatever else is in its address
   //   leave(ui)               the page is being left (optional)
   //   loadTrack(alive)        the track on the page as { id, title, duration, description },
-  //                           in milliseconds, or null if there is none
+  //                           in milliseconds, or null if there is none. A live stream
+  //                           has { live: true } in place of a duration
   //   openAudio(track)        its audio as { duration, segments: [{ start, duration }],
   //                           inOrder, snipped, slice(segIdx), whole() }
   //   findUploads(song, not)  uploads that may be a song (optional)
+  //   hear(track)             of a live stream: what was just heard, as a slice with the
+  //                           `time` on the clock that it began; null if nothing new,
+  //                           { ended } once it is over
+  //   recordingOf(track)      the track that a live stream has become afterwards, or null
   //   seek(sec, track, stale) moves the site's player; resolves whether it got there
   //   position(track)         where the player is in the track, or null
   //   tend(track, jump)       run now and then for the page itself (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
   //   listeningNote           added to what the panel says before the first song (optional)
+  // Whether there is a saved tracklist for the track with this id.
+  const saved = async (id) => !!(await ext.storage.local.get(CFG.cachePrefix + id).catch(() => ({})))[CFG.cachePrefix + id];
   const site = globalThis.tracklisterSite({
-    CFG, sleep, el, icon, NOTE, prefs, savePrefs, wordsOf, hasWord, isListedAs,
+    CFG, sleep, el, icon, NOTE, prefs, savePrefs, wordsOf, hasWord, isListedAs, saved,
   });
 
   const ui = (() => {
@@ -745,9 +762,11 @@
       rows.clear();
     }
 
-    function showEntries(entries, onSeek, emptyText) {
+    // `timeOf` writes the time of a song. `live` is for a list that cannot be jumped in.
+    function showEntries(entries, onSeek, emptyText, { timeOf = fmtTime, live = false } = {}) {
       mount();
       seekHandler = onSeek;
+      els.panel.classList.toggle('live', live);
       if (!entries.length) {
         // Left alone while it stays the same, as it may be under the pointer.
         if (els.body.querySelector(':scope > .msg')?.textContent !== emptyText) showMessage(emptyText);
@@ -769,7 +788,7 @@
         }
         item.setArt(e.match.artworkURL);
         item.setTempo(e.tempo);
-        item.setTime(fmtTime(e.start));
+        item.setTime(timeOf(e.start));
         item.row.dataset.start = String(e.start);
         item.row.classList.toggle('weak', !e.sure);
         wanted.push([id, item.row]);
@@ -860,22 +879,52 @@
   // One "1:05:30 Artist - Title" line per song: the bare timestamp at the start
   // of the line is the form SoundCloud turns into a link that seeks the track.
   // With the "skip uncertain" setting on, the dimmed rows are left out.
-  const toText = (entries) =>
-    entries.filter((e) => !prefs.skipUncertain || e.sure).map((e) => `${fmtTime(e.start)} ${songName(e.match)}`).join('\n');
+  const toText = (entries, timeOf = fmtTime) =>
+    entries.filter((e) => !prefs.skipUncertain || e.sure).map((e) => `${timeOf(e.start)} ${songName(e.match)}`).join('\n');
+
+  // The button that copies what `entries()` gives at that moment.
+  const copyAction = (entries, timeOf) => ({
+    label: 'Copy tracklist',
+    primary: true,
+    onClick: async (btn) => {
+      await copyText(toText(entries(), timeOf), btn);
+      btn.textContent = 'Copied';
+      setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
+    },
+  });
 
   function finishedActions(track, entries) {
-    ui.setActions([
-      {
-        label: 'Copy tracklist',
-        primary: true,
-        onClick: async (btn) => {
-          await copyText(toText(entries), btn);
-          btn.textContent = 'Copied';
-          setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
-        },
-      },
-      { label: 'Rescan', onClick: () => scan(track, { force: true }) },
-    ]);
+    ui.setActions([copyAction(() => entries), { label: 'Rescan', onClick: () => scan(track, { force: true }) }]);
+  }
+
+  // Looks up the covers Shazam did not have, one by one and once per visit, without
+  // holding up what calls it. `show` and `save` are run for each one found.
+  function coverFinder(samples, alive, show, save) {
+    const asked = new Set();
+    let finding = false;
+    return async () => {
+      if (finding) return;
+      finding = true;
+      try {
+        while (alive()) {
+          const entry = buildTracklist(samples).find((e) => !e.match.artworkURL && !asked.has(e.key));
+          if (!entry) break;
+          asked.add(entry.key);
+          const artworkURL = await findCover(entry.match);
+          if (!alive()) return;
+          if (!artworkURL) continue;
+          for (const s of samples) {
+            if (s.match && keyOf(s.match) === entry.key) s.match.artworkURL ??= artworkURL;
+          }
+          show();
+          await save();
+        }
+      } catch {
+        // No answer: the next visit tries again.
+        return;
+      }
+      finding = false;
+    };
   }
 
   async function scan(track, { force = false } = {}) {
@@ -903,33 +952,7 @@
     };
     const timeKey = (t) => Math.round(t * 10);
 
-    // Looks up the covers Shazam did not have, one by one and once per visit,
-    // without holding up the scan.
-    const asked = new Set();
-    let finding = false;
-    const findCovers = async () => {
-      if (finding) return;
-      finding = true;
-      try {
-        while (alive()) {
-          const entry = buildTracklist(samples).find((e) => !e.match.artworkURL && !asked.has(e.key));
-          if (!entry) break;
-          asked.add(entry.key);
-          const artworkURL = await findCover(entry.match);
-          if (!alive()) return;
-          if (!artworkURL) continue;
-          for (const s of samples) {
-            if (s.match && keyOf(s.match) === entry.key) s.match.artworkURL ??= artworkURL;
-          }
-          ui.showEntries(buildTracklist(samples), onSeek, '');
-          await saveNow();
-        }
-      } catch {
-        // No answer: the next visit tries again.
-        return;
-      }
-      finding = false;
-    };
+    const findCovers = coverFinder(samples, alive, () => ui.showEntries(buildTracklist(samples), onSeek, ''), () => saveNow());
 
     // Measures the tempo of songs from scans saved before that was done. A few
     // samples of each are enough. This is a bonus: it says nothing when it
@@ -1330,12 +1353,109 @@
     }
   }
 
+  // ------------------------------------------------------------------ live
+  // A live stream has no end to scan up to, so it is listened to as it plays: every
+  // half minute the last seconds that were heard are asked about, and the list grows.
+  // It is saved as it goes, so that a reload carries on with the same list. Once the
+  // stream is over and YouTube has it as a video, that is scanned whole like any
+  // other set, which also finds what was played before the page was opened.
+
+  async function listen(track) {
+    const id = ++runId;
+    const alive = () => id === runId;
+    const cacheKey = CFG.cachePrefix + track.id;
+    const samples = [];
+    const save = () => ext.storage.local.set({ [cacheKey]: { v: 5, at: Date.now(), live: true, samples } }).catch(() => {});
+    const entries = () => buildTracklist(samples);
+    // The song is the one playing if it was in the last piece that was heard.
+    const mark = () => (nowPlaying = samples.at(-1)?.match ? samples.at(-1).time : null);
+    const show = (note = '') => {
+      const list = entries();
+      ui.showEntries(list, () => {}, 'Listening… songs are listed as they play.', { timeOf: clockTime, live: true });
+      ui.setStatus(`${note ? '' : 'live · '}${list.length} tracks${note && ` · ${note}`}`, { busy: !note });
+      ui.setActions(list.length ? [copyAction(entries, clockTime)] : []);
+    };
+    const findCovers = coverFinder(samples, alive, () => show(), save);
+
+    try {
+      const cached = (await ext.storage.local.get(cacheKey))[cacheKey];
+      if (!alive()) return;
+      const since = Date.now() / 1000 - CFG.liveKeep;
+      if (Array.isArray(cached?.samples)) samples.push(...cached.samples.filter((s) => s.time > since));
+      show();
+      findCovers();
+
+      let failures = 0;
+      let quiet = 0;
+      for (;;) {
+        const heard = await site.hear(track);
+        if (!alive()) return;
+        if (heard?.ended) break;
+        if (!heard) {
+          // An ad, or the player is paused. The first seconds are not said to be either.
+          if (++quiet === 10) show('waiting for the stream');
+          await sleep(CFG.liveRetry);
+          if (!alive()) return;
+          continue;
+        }
+        quiet = 0;
+        const { time, ...slice } = heard;
+        const res = await nativeIdentify({ ...slice, window: CFG.window });
+        if (res?.ok) {
+          failures = 0;
+          // Kept even if the page was left meanwhile.
+          const sample = { time, match: res.match ?? null };
+          if (res.rate) sample.rate = res.rate;
+          if (res.weak) sample.weak = true;
+          if (res.match) sample.bpm = res.bpm ?? null;
+          samples.push(sample);
+          await save();
+        } else {
+          failures += 1;
+          if (res?.native === false || failures >= 4) throw new Error(res?.error || 'The native app did not answer.');
+        }
+        if (!alive()) return;
+        mark();
+        show();
+        findCovers();
+        await sleep(CFG.step * 1000);
+        if (!alive()) return;
+      }
+
+      nowPlaying = null;
+      show('stream ended');
+      // YouTube takes a while to turn a stream into a video.
+      await sleep(CFG.recordingAfter);
+      for (let i = 0; i < CFG.recordingTries && alive(); i++) {
+        const recording = await site.recordingOf(track).catch(() => null);
+        if (!alive()) return;
+        if (recording) {
+          start(recording);
+          return;
+        }
+        await sleep(CFG.recordingEvery);
+      }
+    } catch (err) {
+      if (!alive()) return;
+      nowPlaying = null;
+      const message = String(err?.message ?? err);
+      const list = entries();
+      if (list.length) show(`interrupted: ${message}`);
+      else {
+        ui.showMessage(message, true);
+        ui.setStatus('failed');
+      }
+      ui.setActions([...(list.length ? [copyAction(entries, clockTime)] : []), { label: 'Try again', primary: !list.length, onClick: () => listen(track) }]);
+    }
+  }
+
   // ------------------------------------------------------------ navigation
 
   async function onPage() {
     const id = ++runId;
     const alive = () => id === runId;
     current = null;
+    nowPlaying = null;
     site.leave?.(ui);
     const track = await site.loadTrack(alive);
     if (!alive()) return;
@@ -1345,7 +1465,9 @@
 
   function start(track) {
     current = track;
-    if (track.duration / 1000 >= CFG.autoMinDuration) {
+    if (track.live) {
+      listen(track);
+    } else if (track.duration / 1000 >= CFG.autoMinDuration) {
       scan(track);
     } else {
       // Probably a single song: only scanned when asked.
@@ -1373,6 +1495,6 @@
   // Follow the site's player: highlight the song playing right now.
   setInterval(() => ui.settle(), 300);
   setInterval(() => {
-    ui.highlight(current ? site.position(current) : null);
+    ui.highlight(!current ? null : current.live ? nowPlaying : site.position(current));
   }, 500);
 })();
