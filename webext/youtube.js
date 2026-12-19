@@ -1,39 +1,70 @@
-// What Tracklister needs to know about YouTube: how to get at the audio of a video, how
-// to move the player, and where the panel goes in the sidebar. content.js calls this
-// and says what the functions at the end are for.
+// What Tracklister needs to know about YouTube: which videos are sets, how to get at
+// the audio of a video, how to move the player, and where the panel goes in the
+// sidebar. content.js calls this and says what the functions at the end are for.
 'use strict';
 
-globalThis.tracklisterSite = ({ CFG, sleep }) => {
+globalThis.tracklisterSite = ({ CFG, sleep, wordsOf }) => {
   // ----------------------------------------------------------------- the video
 
   // The video that is being watched on YouTube, or null on other pages.
   const videoOnPage = () => (location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : null);
 
-  // Asks youtube-page.js on this page which video the player has.
-  function askForVideo() {
+  // Asks youtube-page.js on this page about `what`. Null if it does not answer.
+  function ask(what, more, patience = 500) {
     return new Promise((resolve) => {
       const id = Math.random().toString(36).slice(2);
-      const done = (video) => {
+      const done = (answer) => {
         window.removeEventListener('message', onMessage);
         clearTimeout(timer);
-        resolve(video);
+        resolve(answer);
       };
       const onMessage = (e) => {
-        if (e.source === window && e.data?.tracklister === 'video' && e.data.id === id) done(e.data.video);
+        if (e.source === window && e.data?.tracklister === what && e.data.id === id) done(e.data);
       };
       window.addEventListener('message', onMessage);
-      const timer = setTimeout(() => done(null), 500);
-      window.postMessage({ tracklister: 'video?', id }, location.origin);
+      const timer = setTimeout(() => done(null), patience);
+      window.postMessage({ tracklister: `${what}?`, id, ...more }, location.origin);
     });
   }
+  // Which video the player has.
+  const askForVideo = async () => (await ask('video'))?.video ?? null;
 
-  // The video on the page as a track, once the player has it. Null for live streams.
+  // ------------------------------------------------------------------ is it a set?
+  // Most videos have no music, and a single song has nothing to list, so the panel is
+  // only for videos with several songs in them. Any of these tells:
+  //   - YouTube itself has found a few songs in the video;
+  //   - the description has a tracklist with times;
+  //   - it is music of half an hour or more that is called a mix or a set.
+  // Concerts, albums and such only pass by the first two. Live streams have no panel.
+
+  const SET_WORDS = new Set(['mix', 'mixed', 'mixes', 'mixtape', 'megamix', 'minimix', 'set', 'sets', 'liveset', 'dj', 'b2b']);
+  const SET_WORDS_FROM = 30 * 60; // seconds; shorter ones are mostly a "radio mix" of one song
+
+  const TIME = String.raw`[[(]?\d{1,2}(?::\d{2}){1,2}[\])]?`;
+  const TIMED = new RegExp(String.raw`^\s*(?:\d{1,3}\s*[.)]\s*)?${TIME}(?:\s*[-–—]\s*${TIME})?[\s\-–—|:]*(.*)$`);
+
+  // How many lines of a description are "1:02:03 Artist - Title". Chapters of other
+  // videos have a time too, but rarely a dash after it.
+  const timedSongs = (description) =>
+    (description ?? '').split(/\r?\n/).filter((line) => line.length <= 150 && /^.+? [-–—] .+$/.test(line.match(TIMED)?.[1].trim() ?? '')).length;
+
+  function isSet(video) {
+    if (video.live || video.upcoming) return false;
+    if (video.seconds < CFG.autoMinDuration) return false;
+    if (video.songs >= 3 || timedSongs(video.description) >= 5) return true;
+    const music = video.music || video.songs >= 1;
+    return music && video.seconds >= SET_WORDS_FROM && wordsOf(video.title).some((word) => SET_WORDS.has(word));
+  }
+
+  // The video on the page as a track, once the player has it. Null if it is no set.
   async function loadVideo(videoId, alive) {
+    // What YouTube found in the video comes a moment after the player has it. Should
+    // it never come, the rest decides.
+    let patience = 20;
     for (let i = 0; i < 60 && alive(); i++) {
       const video = await askForVideo();
-      if (video?.id === videoId) {
-        if (video.live || !(video.seconds > 0)) return null;
-        return { id: `yt:${videoId}`, videoId, title: video.title, duration: video.seconds * 1000, music: video.music };
+      if (video?.id === videoId && (video.songs != null || --patience < 0)) {
+        return isSet(video) ? { id: `yt:${videoId}`, videoId, title: video.title, duration: video.seconds * 1000 } : null;
       }
       await sleep(500);
     }
@@ -221,8 +252,6 @@ globalThis.tracklisterSite = ({ CFG, sleep }) => {
       ui.unmount();
     },
     loadTrack,
-    // Most long videos are no DJ sets. YouTube knows which ones are music.
-    whyNotScan: (track) => (track.music ? null : 'YouTube does not list this as music, so it is only scanned when you ask.'),
     openAudio,
     seek,
     position,

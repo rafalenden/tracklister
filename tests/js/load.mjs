@@ -31,7 +31,7 @@ const SITES = {
     'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage', 'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'sliceFor',
     'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'pageCover', 'standInPlace', 'turnPage', 'linkifyTimestamps',
   ]],
-  'www.youtube.com': ['youtube.js', ['loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer']],
+  'www.youtube.com': ['youtube.js', ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer']],
 };
 
 // `source` with a line of its own before the last `end`.

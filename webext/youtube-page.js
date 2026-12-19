@@ -1,31 +1,62 @@
 // Runs inside YouTube's own page (not the extension's isolated world) so it can
-// talk to the player. On the page that is being watched it only tells which video
-// that is. The content script also opens the same page in a hidden frame, where
-// this jumps through the video and hands over the audio that the player loads.
-// Nothing is ever played there.
+// talk to the player. On the page that is being watched it tells which video that
+// is and what YouTube knows about it. The content script also opens the same page
+// in a hidden frame, where this jumps through the video and hands over the audio
+// that the player loads. Nothing is ever played there.
 (() => {
   'use strict';
 
   const player = () => document.querySelector('#movie_player');
 
   function describeVideo() {
-    const response = player()?.getPlayerResponse?.();
-    const details = response?.videoDetails;
+    const details = player()?.getPlayerResponse?.()?.videoDetails;
     if (!details) return null;
-    const about = response.microformat?.playerMicroformatRenderer;
     return {
       id: details.videoId,
       title: details.title,
       seconds: Number(details.lengthSeconds) || 0,
-      live: !!(details.isLive || details.isUpcoming),
-      music: about?.category === 'Music' || !!details.musicVideoType,
+      live: !!details.isLive,
+      upcoming: !!details.isUpcoming,
+    };
+  }
+
+  // How many songs YouTube itself has found in a video: it shows them as cards under
+  // "Music" in the description. Null while the page does not have them yet, as they
+  // arrive after the player has the video.
+  function songsFound(videoId) {
+    const page = document.querySelector('ytd-page-manager')?.getCurrentData?.();
+    if (page?.playerResponse?.videoDetails?.videoId !== videoId) return null;
+    let most = 0;
+    const look = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 12) return;
+      const cards = node.horizontalCardListRenderer?.cards;
+      if (Array.isArray(cards)) {
+        const songs = cards.map((card) => card?.videoAttributeViewModel).filter(Boolean);
+        most = Math.max(most, new Set(songs.map((song) => `${song.title}\n${song.subtitle}`)).size);
+      }
+      for (const key in node) look(node[key], depth + 1);
+    };
+    look(page.response?.engagementPanels, 0);
+    return most;
+  }
+
+  // The video with what tells a set from other videos.
+  function describeForPanel() {
+    const video = describeVideo();
+    if (!video) return null;
+    const response = player().getPlayerResponse();
+    return {
+      ...video,
+      music: response.microformat?.playerMicroformatRenderer?.category === 'Music',
+      description: response.videoDetails.shortDescription ?? '',
+      songs: songsFound(video.id),
     };
   }
 
   if (window.name !== 'tracklister-audio' || window.parent === window) {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.data?.tracklister !== 'video?') return;
-      window.postMessage({ tracklister: 'video', id: event.data.id, video: describeVideo() }, location.origin);
+      window.postMessage({ tracklister: 'video', id: event.data.id, video: describeForPanel() }, location.origin);
     });
     return;
   }

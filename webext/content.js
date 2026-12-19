@@ -470,7 +470,6 @@
   //   leave(ui)               the page is being left (optional)
   //   loadTrack(alive)        the track on the page as { id, title, duration, description },
   //                           in milliseconds, or null if there is none
-  //   whyNotScan(track)       why a long track is not scanned unasked, if so (optional)
   //   openAudio(track)        its audio as { duration, segments: [{ start, duration }],
   //                           inOrder, snipped, slice(segIdx), whole() }
   //   findUploads(song, not)  uploads that may be a song (optional)
@@ -1347,14 +1346,7 @@
   function start(track) {
     current = track;
     if (track.duration / 1000 >= CFG.autoMinDuration) {
-      const why = site.whyNotScan?.(track);
-      if (!why) {
-        scan(track);
-        return;
-      }
-      ui.setStatus('not scanned');
-      ui.showMessage(why);
-      ui.setActions([{ label: 'Identify songs', primary: true, onClick: () => scan(track) }]);
+      scan(track);
     } else {
       // Probably a single song: only scanned when asked.
       ui.setStatus('single track');

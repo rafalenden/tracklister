@@ -155,14 +155,60 @@ describe('the hidden player', () => {
   });
 });
 
-// A window on which youtube-page.js answers with `video`.
+// youtube-page.js on the page that is being watched. `page` is what YouTube has loaded
+// for it, which arrives after the player has the video.
+function watchedPage({ details, category = 'Music', page } = {}) {
+  let receive;
+  const answers = [];
+  const window = { name: '', addEventListener: (_type, fn) => (receive = fn), postMessage: (msg) => answers.push(msg) };
+  window.parent = window;
+  const player = { getPlayerResponse: () => ({ videoDetails: details, microformat: { playerMicroformatRenderer: { category } } }) };
+  const manager = { getCurrentData: () => page };
+  const querySelector = (selector) => (selector === '#movie_player' ? player : selector === 'ytd-page-manager' ? manager : null);
+  run(readWebext('youtube-page.js'), { window, location: { origin: ORIGIN }, document: { querySelector } });
+  receive({ source: window, data: { tracklister: 'video?', id: 'q' } });
+  return { video: answers.pop().video };
+}
+// What YouTube has for a page: the cards under "Music" in the description, among others.
+const pageData = (videoId, ...lists) => ({
+  playerResponse: { videoDetails: { videoId } },
+  response: {
+    engagementPanels: [
+      { engagementPanelSectionListRenderer: { content: { structuredDescriptionContentRenderer: { items: lists.map((cards) => ({ horizontalCardListRenderer: { cards } })) } } } },
+    ],
+  },
+});
+const song = (title, subtitle = 'Artist') => ({ videoAttributeViewModel: { title, subtitle } });
+
+describe('the video being watched', () => {
+  const details = { videoId: 'abc', title: 'A set', lengthSeconds: '3600', shortDescription: '0:00 A - B' };
+
+  test('is described with what YouTube knows about it', () => {
+    const page = pageData('abc', [song('One'), song('Two'), song('Two'), song('Two', 'Someone else')], [{ videoViewModel: {} }, song('Three')]);
+    assert.deepEqual(watchedPage({ details, page }).video, {
+      id: 'abc', title: 'A set', seconds: 3600, live: false, upcoming: false, music: true, description: '0:00 A - B', songs: 3,
+    });
+    assert.equal(watchedPage({ details, category: 'Comedy', page: pageData('abc') }).video.music, false);
+    assert.equal(watchedPage({ details, page: pageData('abc') }).video.songs, 0);
+    assert.equal(watchedPage({ details: { ...details, isLive: true }, page }).video.live, true);
+    assert.equal(watchedPage({ details: { ...details, isUpcoming: true }, page }).video.upcoming, true);
+  });
+
+  test('has no songs yet while YouTube still has the page of the video before', () => {
+    assert.equal(watchedPage({ details, page: pageData('previous', [song('One')]) }).video.songs, null);
+    assert.equal(watchedPage({ details, page: undefined }).video.songs, null);
+  });
+});
+
+// A window on which youtube-page.js answers with `video`, or with what it returns.
 function pageWindow(video) {
   const listeners = new Set();
   const window = {
     addEventListener: (_type, fn) => listeners.add(fn),
     removeEventListener: (_type, fn) => listeners.delete(fn),
     postMessage: ({ id }) => {
-      for (const fn of [...listeners]) fn({ source: window, origin: ORIGIN, data: { tracklister: 'video', id, video } });
+      const data = { tracklister: 'video', id, video: typeof video === 'function' ? video() : video };
+      for (const fn of [...listeners]) fn({ source: window, origin: ORIGIN, data });
     },
   };
   return window;
@@ -177,12 +223,58 @@ describe('a YouTube page', () => {
     assert.equal(await at('/feed/history?v=abc'), '/feed/history');
   });
 
-  test('gives a track, except for live streams', async () => {
+  const video = { id: 'abc', title: 'Somebody at Some Club', seconds: 3600, live: false, music: true, description: '', songs: 0 };
+  const tracklist = ['Tracklist:', '00:00 Intro', '[02:10] A - One', '05:40 - 09:00 B & C – Two (D Remix)', '3. 12:00 E - Three', '1:02:03 F — Four', '1:10:00 | G - Five'].join('\n');
+
+  test('gives a track for a set, and nothing for other videos', async () => {
     const load = async (video) => (await onYouTube({ window: pageWindow(video) })).loadVideo('abc', () => true);
-    const video = { id: 'abc', title: 'Set', seconds: 3600, live: false, music: true };
-    assert.deepEqual(await load(video), { id: 'yt:abc', videoId: 'abc', title: 'Set', duration: 3600e3, music: true });
-    assert.equal(await load({ ...video, live: true }), null);
-    assert.equal(await load({ ...video, id: 'previous' }), null);
+    assert.deepEqual(await load({ ...video, songs: 8 }), { id: 'yt:abc', videoId: 'abc', title: video.title, duration: 3600e3 });
+    assert.equal(await load(video), null);
+    assert.equal(await load({ ...video, songs: 8, live: true }), null);
+    assert.equal(await load({ ...video, songs: 8, upcoming: true }), null);
+    assert.equal(await load({ ...video, songs: 8, id: 'previous' }), null);
+  });
+
+  test('waits for what YouTube found in the video, but not forever', async () => {
+    const answers = [null, { ...video, songs: null }, { ...video, songs: null }, { ...video, songs: 8 }];
+    let asked = 0;
+    const api = await onYouTube({ window: pageWindow(() => answers[Math.min(asked++, answers.length - 1)]) });
+    assert.equal((await api.loadVideo('abc', () => true)).videoId, 'abc');
+    assert.equal(asked, 4);
+
+    const unknown = await onYouTube({ window: pageWindow({ ...video, songs: null, description: tracklist }) });
+    assert.equal((await unknown.loadVideo('abc', () => true)).videoId, 'abc');
+  });
+
+  test('is a set when YouTube found a few songs in it', async () => {
+    const { isSet } = await onYouTube();
+    assert.equal(isSet({ ...video, music: false, songs: 3 }), true);
+    assert.equal(isSet({ ...video, songs: 2 }), false);
+    assert.equal(isSet({ ...video, songs: 8, seconds: 500 }), false);
+  });
+
+  test('is a set when its description has a tracklist with times', async () => {
+    const { isSet, timedSongs } = await onYouTube();
+    assert.equal(timedSongs(tracklist), 5);
+    assert.equal(isSet({ ...video, music: false, description: tracklist }), true);
+    const chapters = ['0:00 - Introduction', '1:52 - Nietzsche and music', '12:53 - His approach with artists', '20:00 Fuel', '25:10 The end - at last', 'Camera - Sony', 'Lights - Aputure', 'Sound - Rode', 'Edit - Final Cut', 'Music - Epidemic'].join('\n');
+    assert.equal(timedSongs(chapters), 1);
+    assert.equal(isSet({ ...video, description: chapters }), false);
+    assert.equal(timedSongs(undefined), 0);
+  });
+
+  test('is a set when it is long music that is called a mix or a set', async () => {
+    const { isSet } = await onYouTube();
+    const called = (title, more) => isSet({ ...video, title, ...more });
+    assert.equal(called('Melodic Techno Mix 2026'), true);
+    assert.equal(called('Someone B2B Someone - Full Set'), true);
+    assert.equal(called('DJ-SET at the lake'), true);
+    assert.equal(called('lofi mix', { music: false, songs: 1 }), true);
+    assert.equal(called('Sunset in the mountains'), false);
+    assert.equal(called('Remixing a classic'), false);
+    assert.equal(called('How to mix concrete', { music: false }), false);
+    assert.equal(called('A Song (Extended Mix)', { seconds: 1500 }), false);
+    assert.equal(called('Relaxing Sleep Music', { seconds: 36000 }), false);
   });
 
   test('is sampled from beginning to end', async () => {
@@ -234,12 +326,6 @@ describe('a YouTube page', () => {
       if (sidebar.children[0] === host) restored += 1;
     }
     assert.equal(restored, 10);
-  });
-
-  test('is only scanned unasked when it is music', async () => {
-    const { whyNotScan } = (await onYouTube()).site;
-    assert.equal(whyNotScan({ music: true }), null);
-    assert.match(whyNotScan({ music: false }), /not list this as music/);
   });
 });
 
