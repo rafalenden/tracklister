@@ -30,6 +30,13 @@ describe('service links', () => {
     const link = serviceLinks({ artist: 'A', title: 'One', soundcloudURL: 'https://soundcloud.com/a/one' }).find(([id]) => id === 'SoundCloud');
     assert.deepEqual(link, ['SoundCloud', 'https://soundcloud.com/a/one', 'SoundCloud']);
   });
+  test('a song is copied as one line with its artist', async () => {
+    const { serviceLinks } = await loadContent();
+    const text = (m) => serviceLinks(m).find(([id]) => id === 'Copy song')?.[1];
+    assert.equal(text(match), 'AC/DC - Who & What?');
+    assert.equal(text({ artist: 'A\nB', title: ' One ' }), 'A B - One');
+    assert.equal(text({ title: 'One' }), 'One');
+  });
   test('a match without a name has no searches', async () => {
     const { serviceLinks } = await loadContent();
     assert.deepEqual(serviceLinks({}), []);
