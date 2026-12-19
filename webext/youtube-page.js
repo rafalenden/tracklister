@@ -50,6 +50,7 @@
       ...video,
       music: response.microformat?.playerMicroformatRenderer?.category === 'Music',
       description: response.videoDetails.shortDescription ?? '',
+      channel: response.videoDetails.author ?? '',
       songs: songsFound(video.id),
     };
   }

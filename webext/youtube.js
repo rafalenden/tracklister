@@ -33,14 +33,18 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
   // ------------------------------------------------------------------ is it a set?
   // Most videos have no music, and a single song has nothing to list, so the panel is
   // only for videos with several songs in them. Any of these tells:
-  //   - YouTube itself has found a few songs in the video;
+  //   - YouTube itself has found a few songs in the video, or two in a long one;
   //   - the description has a tracklist with times;
-  //   - it is music of half an hour or more that is called a mix or a set.
+  //   - it is music of half an hour or more that is called a mix or a set, or that
+  //     comes from one of those who mostly show sets.
   // Concerts, albums and such only pass by the first two. A live stream has none of
   // this yet: there it is enough that YouTube lists it as music.
 
   const SET_WORDS = new Set(['mix', 'mixed', 'mixes', 'mixtape', 'megamix', 'minimix', 'set', 'sets', 'liveset', 'dj', 'b2b']);
   const SET_WORDS_FROM = 30 * 60; // seconds; shorter ones are mostly a "radio mix" of one song
+  // Who mostly shows sets, by the words in the title or the name of the channel. Their
+  // sets are often called by the artist and the place only.
+  const SET_NAMES = ['boiler room', 'hor berlin', 'cercle', 'mixmag', 'dj mag', 'keep hush', 'the lot radio', 'tomorrowland', 'awakenings', 'defqon', 'defected'];
 
   const TIME = String.raw`[[(]?\d{1,2}(?::\d{2}){1,2}[\])]?`;
   const TIMED = new RegExp(String.raw`^\s*(?:\d{1,3}\s*[.)]\s*)?${TIME}(?:\s*[-–—]\s*${TIME})?[\s\-–—|:]*(.*)$`);
@@ -55,8 +59,14 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
     if (video.live) return !!video.music;
     if (video.seconds < CFG.autoMinDuration) return false;
     if (video.songs >= 3 || timedSongs(video.description) >= 5) return true;
-    const music = video.music || video.songs >= 1;
-    return music && video.seconds >= SET_WORDS_FROM && wordsOf(video.title).some((word) => SET_WORDS.has(word));
+    if (video.seconds < SET_WORDS_FROM) return false;
+    // Two songs that YouTube tells apart are no single song of this length.
+    if (video.songs >= 2) return true;
+    if (!video.music && !(video.songs >= 1)) return false;
+    const title = wordsOf(video.title);
+    if (title.some((word) => SET_WORDS.has(word))) return true;
+    const names = ` ${[...title, '|', ...wordsOf(video.channel)].join(' ')} `;
+    return SET_NAMES.some((name) => names.includes(` ${name} `));
   }
 
   const liveId = (videoId) => `yt:${videoId}:live`;

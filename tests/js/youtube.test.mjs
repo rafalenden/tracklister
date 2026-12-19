@@ -212,12 +212,12 @@ const pageData = (videoId, ...lists) => ({
 const song = (title, subtitle = 'Artist') => ({ videoAttributeViewModel: { title, subtitle } });
 
 describe('the video being watched', () => {
-  const details = { videoId: 'abc', title: 'A set', lengthSeconds: '3600', shortDescription: '0:00 A - B' };
+  const details = { videoId: 'abc', title: 'A set', lengthSeconds: '3600', shortDescription: '0:00 A - B', author: 'Someone' };
 
   test('is described with what YouTube knows about it', () => {
     const page = pageData('abc', [song('One'), song('Two'), song('Two'), song('Two', 'Someone else')], [{ videoViewModel: {} }, song('Three')]);
     assert.deepEqual(watchedPage({ details, page }).video, {
-      id: 'abc', title: 'A set', seconds: 3600, live: false, upcoming: false, music: true, description: '0:00 A - B', songs: 3,
+      id: 'abc', title: 'A set', seconds: 3600, live: false, upcoming: false, music: true, description: '0:00 A - B', channel: 'Someone', songs: 3,
     });
     assert.equal(watchedPage({ details, category: 'Comedy', page: pageData('abc') }).video.music, false);
     assert.equal(watchedPage({ details, page: pageData('abc') }).video.songs, 0);
@@ -337,7 +337,7 @@ describe('a YouTube page', () => {
     assert.equal(await at('/feed/history?v=abc'), '/feed/history');
   });
 
-  const video = { id: 'abc', title: 'Somebody at Some Club', seconds: 3600, live: false, music: true, description: '', songs: 0 };
+  const video = { id: 'abc', title: 'Somebody at Some Club', seconds: 3600, live: false, music: true, description: '', channel: 'Somebody', songs: 0 };
   const tracklist = ['Tracklist:', '00:00 Intro', '[02:10] A - One', '05:40 - 09:00 B & C – Two (D Remix)', '3. 12:00 E - Three', '1:02:03 F — Four', '1:10:00 | G - Five'].join('\n');
 
   test('gives a track for a set, and nothing for other videos', async () => {
@@ -415,8 +415,11 @@ describe('a YouTube page', () => {
   test('is a set when YouTube found a few songs in it', async () => {
     const { isSet } = await onYouTube();
     assert.equal(isSet({ ...video, music: false, songs: 3 }), true);
-    assert.equal(isSet({ ...video, songs: 2 }), false);
     assert.equal(isSet({ ...video, songs: 8, seconds: 500 }), false);
+    // Two are enough in a long video, where they cannot be one song in two versions.
+    assert.equal(isSet({ ...video, music: false, songs: 2 }), true);
+    assert.equal(isSet({ ...video, songs: 2, seconds: 1500 }), false);
+    assert.equal(isSet({ ...video, songs: 1 }), false);
   });
 
   test('is a set when its description has a tracklist with times', async () => {
@@ -441,6 +444,20 @@ describe('a YouTube page', () => {
     assert.equal(called('How to mix concrete', { music: false }), false);
     assert.equal(called('A Song (Extended Mix)', { seconds: 1500 }), false);
     assert.equal(called('Relaxing Sleep Music', { seconds: 36000 }), false);
+  });
+
+  test('is a set when it is long music from those who mostly show sets', async () => {
+    const { isSet } = await onYouTube();
+    const from = (title, channel, more) => isSet({ ...video, title, channel, ...more });
+    assert.equal(from('MÉTARAPH | Boiler Room: Tbilisi', 'Boiler Room'), true);
+    assert.equal(from('Somebody at Some Club', 'HÖR BERLIN'), true);
+    assert.equal(from('Somebody | Boiler Room x Somewhere', 'Somebody'), true);
+    assert.equal(from('Somebody for Cercle', 'Somebody'), true);
+    assert.equal(from('Somebody at Some Club', 'Somebody'), false);
+    assert.equal(from('The boiler in my room', 'Plumbing'), false);
+    assert.equal(from('Boiler room tour', 'Boiler Room', { music: false }), false);
+    assert.equal(from('Somebody | Boiler Room: Somewhere (Highlights)', 'Boiler Room', { seconds: 900 }), false);
+    assert.equal(from('Somebody at Some Club', undefined), false);
   });
 
   test('hands over what was just heard of a live stream, once', async () => {
