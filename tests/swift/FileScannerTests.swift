@@ -48,6 +48,37 @@ final class FileScannerTests: XCTestCase {
         XCTAssertEqual(FileScanner.text(for: FileScanner.tracklist(from: text.samples.map(\.match))), text.expected)
     }
 
+    func testPlayingIndex() {
+        let samples = ["A", "B", "C"].enumerated().flatMap { index, name in
+            [0.0, 30].map { SampleMatch(time: Double(index) * 300 + 10 + $0, title: name, artist: name, matchOffset: $0) }
+        }
+        let tracks = FileScanner.tracklist(from: samples)
+        XCTAssertEqual(tracks.map(\.start), [10, 310, 610])
+        XCTAssertNil(FileScanner.playingIndex(in: tracks, at: 0))
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 10), 0)
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 308), 0)
+        // A jump to a song may land just short of it.
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 309.5), 1)
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 5000), 2)
+        XCTAssertNil(FileScanner.playingIndex(in: [], at: 10))
+    }
+
+    func testPlayingIndexOfSongsThatBeginTogether() {
+        func track(_ id: String, _ start: Double) -> DetectedTrack {
+            DetectedTrack(id: id, start: start, first: start, last: start, hits: 1, title: id, artist: id)
+        }
+        let tracks = [track("A", 0), track("B", 340), track("C", 340), track("D", 400)]
+        // By the time alone it is the last of them.
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 340), 2)
+        // The one that was jumped to stays, until another song begins.
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 340, picked: "B"), 1)
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 380, picked: "B"), 1)
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 400, picked: "B"), 3)
+        // A song picked earlier in the set has no say here.
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 340, picked: "A"), 2)
+        XCTAssertEqual(FileScanner.playingIndex(in: tracks, at: 10, picked: "D"), 0)
+    }
+
     func testSongListedTwiceHasDistinctIDs() {
         let samples = ["A", "B", "C", "D", "A"].enumerated().map { index, name in
             SampleMatch(time: Double(index) * 30, title: name, artist: name, matchOffset: 0)

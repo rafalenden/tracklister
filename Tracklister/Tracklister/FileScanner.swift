@@ -37,7 +37,7 @@ nonisolated struct SampleMatch: Sendable {
 }
 
 /// One song in the finished tracklist.
-nonisolated struct DetectedTrack: Identifiable, Sendable {
+nonisolated struct DetectedTrack: Identifiable, Equatable, Sendable {
     var id: String
     var start: Double
     var first: Double
@@ -50,6 +50,9 @@ nonisolated struct DetectedTrack: Identifiable, Sendable {
     var appleMusicURL: URL?
     var artworkURL: URL?
     var tempo: SongTempo?
+
+    /// "Artist - Title", the way a song is written in a tracklist.
+    var name: String { [artist, title].filter { !$0.isEmpty }.joined(separator: " - ") }
 }
 
 /// Tempo of a song in beats per minute.
@@ -413,9 +416,21 @@ nonisolated enum FileScanner {
 
     /// One "1:05:30 Artist - Title" line per song, the same text the extension copies.
     static func text(for tracks: [DetectedTrack]) -> String {
-        tracks.map { track in
-            let name = [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " - ")
-            return "\(timestamp(track.start)) \(name)"
-        }.joined(separator: "\n")
+        tracks.map { "\(timestamp($0.start)) \($0.name)" }.joined(separator: "\n")
+    }
+
+    /// The song that plays `position` seconds into the file: the last one that
+    /// has begun by then. A second early counts, as in the extension, so that a
+    /// jump to a song is on it even if it lands just short.
+    ///
+    /// Songs that begin together cannot be told apart by the time, which would
+    /// always give the last of them. `picked`, the id of the song that was
+    /// jumped to, counts for as long as the time does not tell it from that one.
+    static func playingIndex(in tracks: [DetectedTrack], at position: Double, picked: String? = nil) -> Int? {
+        guard let index = tracks.lastIndex(where: { $0.start <= position + 1 }) else { return nil }
+        if let own = tracks.firstIndex(where: { $0.id == picked }), own < index, tracks[index].start - tracks[own].start <= 1 {
+            return own
+        }
+        return index
     }
 }

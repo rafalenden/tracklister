@@ -14,6 +14,7 @@ let package = Package(
             exclude: [
                 "Tracklister.xcodeproj",
                 "Tracklister/AppDelegate.swift", "Tracklister/FileScanView.swift", "Tracklister/ViewController.swift",
+                "Tracklister/SetPlayer.swift", "Tracklister/PlayerBar.swift", "Tracklister/MediaKeys.swift",
                 "Tracklister/Assets.xcassets", "Tracklister/Base.lproj", "Tracklister/Info.plist",
                 "Tracklister/Resources", "Tracklister/Tracklister.entitlements",
                 "Tracklister Extension/SafariWebExtensionHandler.swift",
