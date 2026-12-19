@@ -45,6 +45,15 @@ async function setup({ identify = async () => song(), stored = {}, uploads = [],
 }
 
 describe('scanning', () => {
+  test('says what the audio is waiting for while it is slow to come', async () => {
+    const s = await setup();
+    let asked = 0;
+    s.api.site.waitingFor = () => (asked++ ? null : 'waiting for an ad to pass');
+    await s.api.scan(track);
+    assert.match(s.statuses.find((text) => text.includes('waiting')), /^0\/\d+ samples · waiting for an ad to pass…$/);
+    assert.ok(s.statuses.some((text) => /^1\/\d+ samples · \d+ tracks$/.test(text)));
+  });
+
   test('a finished scan shows the songs and is saved', async () => {
     const s = await setup();
     await s.api.scan(track);

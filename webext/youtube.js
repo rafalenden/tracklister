@@ -104,9 +104,12 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
 
   const hiddenPlayer = (() => {
     const IDLE = 30000; // ms without a request after which the frame goes away
+    const SLOW = 4000; // ms without audio after which the panel says that it is being loaded
     let frame = null;
     let timer = null;
     const waiting = new Map(); // requests by id: { request, resolve, reject }
+    let stage = null; // what the player in the frame waits for: 'player', 'ad' or 'audio'
+    let since = 0; // when the oldest request was made, or the last one answered
 
     const send = (id) => frame.contentWindow.postMessage({ tracklister: 'audio?', id, ...waiting.get(id).request }, location.origin);
 
@@ -114,6 +117,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
       clearTimeout(timer);
       frame?.remove();
       frame = null;
+      stage = null;
       for (const { reject } of waiting.values()) reject(new Error(reason));
       waiting.clear();
     }
@@ -127,21 +131,33 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
       frame.style.cssText = 'position: fixed; left: -1000px; top: 0; width: 320px; height: 240px; border: 0; visibility: hidden; pointer-events: none;';
       frame.src = `/watch?v=${encodeURIComponent(videoId)}`;
       frame.dataset.loaded = '';
+      stage = 'player';
       timer = setTimeout(() => close('YouTube’s player did not load.'), 30000);
-      // Should the page in the frame reload itself, it is asked again.
+      // Normally the script in the frame has said that it is there long before this.
       frame.addEventListener('load', () => {
-        if (!frame) return;
-        frame.dataset.loaded = 'yes';
-        clearTimeout(timer);
-        for (const id of waiting.keys()) send(id);
+        if (frame && !frame.dataset.loaded) ready();
       });
       document.body.append(frame);
     }
 
+    // The script in the frame hears requests now. It says so as soon as it runs, which
+    // is well before the page has loaded everything, and again should the page in the
+    // frame reload itself: then it is asked again.
+    function ready() {
+      frame.dataset.loaded = 'yes';
+      clearTimeout(timer);
+      for (const id of waiting.keys()) send(id);
+    }
+
     const onMessage = (e) => {
-      const request = e.origin === location.origin && e.data?.tracklister === 'audio' && waiting.get(e.data.id);
+      if (e.origin !== location.origin) return;
+      const fromFrame = frame && e.source === frame.contentWindow;
+      if (fromFrame && e.data?.tracklister === 'frame') ready();
+      if (fromFrame && e.data?.tracklister === 'waiting') stage = e.data.what;
+      const request = e.data?.tracklister === 'audio' && waiting.get(e.data.id);
       if (!request) return;
       waiting.delete(e.data.id);
+      since = Date.now();
       if (e.data.error) request.reject(new Error(e.data.error));
       else request.resolve(e.data);
       if (waiting.size) return;
@@ -154,6 +170,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
     function load(request) {
       return new Promise((resolve, reject) => {
         const id = Math.random().toString(36).slice(2);
+        if (!waiting.size) since = Date.now();
         waiting.set(id, { request, resolve, reject });
         if (!frame) open(request.video);
         else if (frame.dataset.loaded) {
@@ -162,7 +179,15 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
         }
       });
     }
-    return { load, close };
+    // What is being waited for, in a few words, when that takes a while: it is seconds
+    // until the player is there, and some ten more for every ad. Null otherwise.
+    function waitingFor() {
+      if (!waiting.size || Date.now() - since < 1000) return null;
+      if (stage === 'ad') return 'waiting for an ad to pass';
+      if (stage === 'player') return 'opening the video';
+      return Date.now() - since < SLOW ? null : 'loading the audio';
+    }
+    return { load, close, waitingFor };
   })();
 
   function toBase64(buffer) {
@@ -312,6 +337,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
     },
     loadTrack,
     openAudio,
+    waitingFor: hiddenPlayer.waitingFor,
     hear,
     recordingOf,
     seek,

@@ -32,7 +32,8 @@ const fragment = (start, mark = start, number = 1) => [
 function hiddenFrame({ length = 100, loads } = {}) {
   let receive;
   const replies = [];
-  const parent = { postMessage: (msg) => replies.push(msg) };
+  const said = []; // what it tells unasked: that it is there, and what it waits for
+  const parent = { postMessage: (msg) => (msg.tracklister === 'audio' ? replies : said).push(msg) };
   const window = { name: 'tracklister-audio', parent, addEventListener: (_type, fn) => (receive = fn) };
   class HTMLMediaElement {
     play() {
@@ -80,7 +81,7 @@ function hiddenFrame({ length = 100, loads } = {}) {
     for (let i = 0; i < 50 && !replies.length; i++) await pause();
     return replies.pop();
   };
-  return { HTMLMediaElement, MediaSource, state, seeks, ask };
+  return { HTMLMediaElement, MediaSource, state, seeks, ask, said };
 }
 const AAC = 'audio/mp4; codecs="mp4a.40.2"';
 
@@ -123,6 +124,25 @@ describe('the hidden player', () => {
     buffer.abort();
     buffer.appendBuffer(new Uint8Array([...fragment(40), ...fragment(50)]));
     assert.equal((await ask(40, 56)).start, 40);
+  });
+
+  test('says that it is there, and what the audio waits for', async () => {
+    let buffer;
+    const { MediaSource, ask, said, state } = hiddenFrame({
+      loads: () => buffer.appendBuffer(new Uint8Array([...fragment(50), ...fragment(60)]).buffer),
+    });
+    assert.deepEqual(said, [{ tracklister: 'frame' }]);
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    buffer.appendBuffer(new Uint8Array(initOf()));
+    state.ad = true;
+    const answer = ask(50, 66);
+    await pause(5);
+    state.ad = false;
+    await answer;
+    assert.deepEqual(said.slice(1).map((msg) => msg.what), ['ad', 'audio']);
+    // Not again for the next piece, which waits for the same.
+    await ask(50, 66);
+    assert.equal(said.length, 3);
   });
 
   test('an ad is waited for and never mistaken for the video', async () => {
@@ -505,6 +525,48 @@ describe('a YouTube page', () => {
     assert.equal(pl.duration, 125);
     assert.deepEqual(pl.segments.at(-1), { start: 120, duration: 5 });
     assert.deepEqual(api.planSamples(pl).map((i) => pl.segments[i].start), [10, 40, 70, 100]);
+  });
+
+  test('asks the hidden player as soon as it is there, and says what the audio waits for', async () => {
+    const listeners = new Set();
+    const window = { addEventListener: (_type, fn) => listeners.add(fn), removeEventListener: (_type, fn) => listeners.delete(fn), postMessage() {} };
+    const asked = [];
+    const inFrame = { postMessage: (msg) => asked.push(msg) };
+    const frame = { style: {}, dataset: {}, setAttribute() {}, addEventListener() {}, remove() {}, contentWindow: inFrame };
+    const document = { cookie: '', querySelector: () => null, querySelectorAll: () => [], createElement: () => frame, body: { append() {} } };
+    let now = 0;
+    const api = await loadContent({ location: new URL(ORIGIN), window, document, Date: { now: () => now }, setTimeout: () => 0 });
+    const tell = (data, source = inFrame) => {
+      for (const fn of [...listeners]) fn({ origin: ORIGIN, source, data });
+    };
+    const { waitingFor } = api.site;
+    assert.equal(waitingFor(), null);
+
+    const audio = api.hiddenPlayer.load({ video: 'abc', from: 0, to: 16, length: 100 });
+    assert.equal(waitingFor(), null);
+    now = 1500;
+    assert.equal(waitingFor(), 'opening the video');
+    // Nothing is asked before the script in the frame is there, whoever says so.
+    tell({ tracklister: 'frame' }, {});
+    assert.equal(asked.length, 0);
+    tell({ tracklister: 'frame' });
+    assert.deepEqual(asked.map((msg) => [msg.tracklister, msg.video, msg.from]), [['audio?', 'abc', 0]]);
+
+    tell({ tracklister: 'waiting', what: 'ad' });
+    assert.equal(waitingFor(), 'waiting for an ad to pass');
+    tell({ tracklister: 'waiting', what: 'audio' });
+    assert.equal(waitingFor(), null);
+    now = 6000;
+    assert.equal(waitingFor(), 'loading the audio');
+    tell({ tracklister: 'waiting', what: 'ad' }, {});
+    assert.equal(waitingFor(), 'loading the audio');
+
+    // Should the page in the frame start anew, it is asked again.
+    tell({ tracklister: 'frame' });
+    assert.equal(asked.length, 2);
+    tell({ tracklister: 'audio', id: asked[0].id, start: 0, data: new ArrayBuffer(1) });
+    assert.equal((await audio).start, 0);
+    assert.equal(waitingFor(), null);
   });
 
   test('has the panel first in the sidebar, or above the other videos in a narrow window', async () => {

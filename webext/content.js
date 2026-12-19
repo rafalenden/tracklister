@@ -16,6 +16,7 @@
     blend: 150, // seconds a song may play underneath another before Shazam names it
     lead: 40, // a song heard within this many seconds of its beginning was played from there
     cachePrefix: 'tl1:',
+    waitCheck: 500, // ms between looks at what the audio is waiting for
     liveKeep: 12 * 3600, // seconds that the songs of a live stream are remembered
     liveRetry: 3000, // ms until a live stream is asked again when it had nothing new
     recordingAfter: 2 * 60e3, // ms after a stream ended until its recording is first looked for,
@@ -486,6 +487,8 @@
   //                           has { live: true } in place of a duration
   //   openAudio(track)        its audio as { duration, segments: [{ start, duration }],
   //                           inOrder, snipped, slice(segIdx), whole() }
+  //   waitingFor()            what the audio is waiting for, in a few words, when it is
+  //                           slow to come; null otherwise (optional)
   //   findUploads(song, not)  uploads that may be a song (optional)
   //   hear(track)             of a live stream: what was just heard, as a slice with the
   //                           `time` on the clock that it began; null if nothing new,
@@ -1057,16 +1060,23 @@
         return refreshing;
       };
 
-      const render = () => {
-        const entries = buildTracklist(samples);
-        ui.showEntries(entries, onSeek, `Listening… nothing recognised yet.${site.listeningNote ?? ''}`);
+      // While the audio is slow to come, the status says what it is waiting for in
+      // place of the number of tracks, which the list shows anyway.
+      let waitingFor = null;
+      const showStatus = (tracks) => {
         // A sample without a match is only half done until its second pass.
         let settled = 0;
         for (const x of sampleAt.values()) settled += x.match || x.tempos ? 1 : 0.5;
-        ui.setStatus(`${done}/${plan.length} ${pass.label} · ${entries.length} tracks`, {
+        waitingFor = site.waitingFor?.() ?? null;
+        ui.setStatus(`${done}/${plan.length} ${pass.label} · ${waitingFor ? `${waitingFor}…` : `${tracks} tracks`}`, {
           busy: true,
           progress: Math.min(1, settled / (fullPlan.length + extras)),
         });
+      };
+      const render = () => {
+        const entries = buildTracklist(samples);
+        ui.showEntries(entries, onSeek, `Listening… nothing recognised yet.${site.listeningNote ?? ''}`);
+        showStatus(entries.length);
         findCovers();
       };
 
@@ -1123,7 +1133,15 @@
         cursor = 0;
         done = 0;
         render();
-        await Promise.all(Array.from({ length: CFG.concurrency }, worker));
+        // No sample comes back while the audio is waited for, so that is looked at apart.
+        const watch = setInterval(() => {
+          if (going() && (site.waitingFor?.() ?? null) !== waitingFor) showStatus(buildTracklist(samples).length);
+        }, CFG.waitCheck);
+        try {
+          await Promise.all(Array.from({ length: CFG.concurrency }, worker));
+        } finally {
+          clearInterval(watch);
+        }
       };
       const allSegments = pl.segments.map((_, i) => i);
       const runPasses = async (segments, label, extra = false) => {

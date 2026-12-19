@@ -327,15 +327,31 @@
   // up on it after some 10 seconds, and there can be a few in a row.
   const PATIENCE = 60000;
 
+  // What the audio is waiting for: the player, an ad, or the audio itself. The page
+  // around the frame is told when that changes, so that it can say so.
+  let waitingFor = null;
+  const wait = (what) => {
+    if (what === waitingFor) return;
+    waitingFor = what;
+    window.parent.postMessage({ tracklister: 'waiting', what }, location.origin);
+  };
+
   async function load({ video, from, to, length }) {
-    const deadline = Date.now() + PATIENCE;
+    let deadline = 0;
+    let stage = null;
     let asked = 0;
     for (;;) {
       const found = recorded(from, to, length);
       if (found) return found;
-      if (Date.now() > deadline) throw new Error('YouTube’s player did not load the audio.');
+      const there = !!player()?.seekTo && describeVideo()?.id === video;
+      const ready = there && !player().classList.contains('ad-showing');
+      const now = !there ? 'player' : ready ? 'audio' : 'ad';
+      wait(now);
+      // The patience is for each of them: the player, the ads and the audio.
+      if (now !== stage) deadline = Date.now() + PATIENCE;
+      stage = now;
+      if (Date.now() > deadline) throw new Error(there ? 'YouTube’s player did not load the audio.' : 'YouTube’s player did not load.');
       // Asked again now and then, as the player ignores it while it starts up.
-      const ready = player()?.seekTo && !player().classList.contains('ad-showing') && describeVideo()?.id === video;
       if (ready && Date.now() - asked > 4000) {
         player().seekTo(Math.max(0, asked ? from - 0.5 : from), true);
         asked = Date.now();
@@ -356,4 +372,7 @@
       (err) => reply({ error: String(err?.message ?? err) })
     );
   });
+  // From here on requests are heard. The page itself may take much longer to load all
+  // that belongs to it, which the audio does not need.
+  window.parent.postMessage({ tracklister: 'frame' }, location.origin);
 })();
