@@ -475,6 +475,10 @@
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
     .actions:empty { display: none; }
+    /* An action stays as wide as the label it came with, whatever it says later
+       ("Copied"), so the ones beside it do not move. */
+    .actions button { display: grid; }
+    .actions button::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; }
   `;
 
   // The panel can live in either document, and the clipboard belongs to the
@@ -661,6 +665,7 @@
       els.actions.replaceChildren(
         ...defs.map((d) => {
           const b = el('button', d.primary ? 'primary' : null, d.label);
+          b.dataset.label = d.label;
           b.addEventListener('click', (e) => {
             e.stopPropagation();
             d.onClick(b);
