@@ -416,7 +416,11 @@
     /* A live stream cannot be moved to a song. */
     .panel.live .row { cursor: default; }
     .row:hover { background: rgba(255,255,255,.05); }
-    .row.current { background: var(--mark-tint); box-shadow: inset 3px 0 var(--mark); }
+    .row.current { position: relative; background: var(--mark-tint); }
+    /* The mark of the row that plays stands clear of the row's edges, so that on
+       the first row it does not run into the bar above it. */
+    .row.current::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px;
+      border-radius: 0 3px 3px 0; background: var(--mark); }
     .row.weak .song, .row.weak .artist, .row.weak .bpm, .row.weak .art img, .row.weak .art svg { opacity: .6; }
     .art { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0;
       border-radius: 4px; overflow: hidden; }
