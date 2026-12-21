@@ -428,8 +428,8 @@
     .time { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.7); color: #fff;
       font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
     .art:hover .time, .art:focus-visible .time { opacity: 1; }
-    /* The badge follows the last word of the artist. After a very long one it has
-       a place of its own, so that it is not cut off with the name. */
+    /* The badge follows the last word of the artist. After one that does not fit on
+       two lines it has a place of its own, so that it is not cut off with the name. */
     .by { margin-top: 2px; }
     .by .artist { margin-right: 8px; }
     .by.long { display: flex; align-items: flex-end; }
@@ -681,6 +681,14 @@
     const rows = new Map();
     let seekHandler = () => {};
 
+    // Whether the artist and the badge take more than two lines depends on the width of
+    // the panel and the font of the site, so it is measured, again whenever that changes.
+    let fitting = null;
+    function fit(by) {
+      by.classList.remove('long');
+      by.classList.toggle('long', by.offsetHeight > 2.5 * parseFloat(getComputedStyle(by).lineHeight));
+    }
+
     function createRow(e) {
       // All of it jumps to the song, except for the services.
       const row = el('div', 'row');
@@ -725,8 +733,10 @@
       setArt(e.match.artworkURL);
       const meta = el('div', 'meta');
       const names = el('div', 'names');
-      const by = el('div', artist.textContent.length > 45 ? 'by long' : 'by');
+      const by = el('div', 'by');
       by.append(artist, bpm);
+      fitting ??= new ResizeObserver((changes) => changes.forEach((change) => fit(change.target)));
+      fitting.observe(by);
       names.append(song, by);
       meta.append(names);
       const links = el('div', 'links');
