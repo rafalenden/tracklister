@@ -4,7 +4,7 @@
 // and says what the functions at the end are for.
 'use strict';
 
-globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
+globalThis.tracklisterSite = ({ CFG, sleep, el, icon, wordsOf, saved }) => {
   // ----------------------------------------------------------------- the video
 
   // The video that is being watched on YouTube, or null on other pages.
@@ -270,6 +270,11 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
   const STYLE = `
     /* In YouTube's sidebar it is a card among the others, in YouTube's colours. */
     .panel { border-radius: 12px; max-height: min(70vh, 620px); background: #272727; font-family: Roboto, Arial, sans-serif; }
+    /* A sidebar that is as high as the window is shared with what else is open in it. */
+    .panel.sharing { max-height: min(45vh, 620px); }
+    /* With a tab of its own it has the whole sidebar. */
+    :host(.tab) .panel { box-sizing: border-box; height: 100%; max-height: none; border: 1px solid rgba(255,255,255,.2); background: #0f0f0f; }
+    :host(.tab) .panel.light { border-color: rgba(0,0,0,.1); background: #fff; }
     .panel :is(.row, .actions) { border-top-color: rgba(255,255,255,.1); }
     .panel :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(255,255,255,.1); }
     .panel button:not(.primary, .gear, .art, .links button):hover { background: rgba(255,255,255,.2); }
@@ -288,14 +293,19 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
     .panel.light .svc.dragging { background: #e0e0e0; }
   `;
 
+  // Whether the page has this attribute, by which YouTube tells its layouts apart.
+  const laidOut = (attribute) => !!document.querySelector(`ytd-watch-flexy[${attribute}]`);
+
   // The top of the sidebar, as [parent, first element]. In narrow windows YouTube moves
-  // what is in the sidebar below the video.
+  // what is in the sidebar below the video. In the layout with a row of buttons at the
+  // side only the other videos go there, and the sidebar stays for what was opened
+  // with the buttons; it is invisible when that is nothing. (The panel only comes here
+  // in that layout when it finds no place for its tab.)
   function topOfSidebar() {
-    const shown = (node) => node?.getBoundingClientRect().width > 0;
-    const sidebar = document.querySelector('ytd-watch-flexy #secondary-inner');
+    const sidebar = sidebarNode();
     const related = document.querySelector('ytd-watch-flexy #related');
-    if (shown(sidebar) && (!related || sidebar.contains(related))) return [sidebar, sidebar.firstElementChild];
-    return shown(related) ? [related.parentNode, related] : null;
+    if (isVisible(sidebar) && (!related || sidebar.contains(related) || laidOut('is-two-columns_'))) return [sidebar, sidebar.firstElementChild];
+    return isVisible(related) ? [related.parentNode, related] : null;
   }
 
   // The chat of a live stream, if it has one that shows.
@@ -304,17 +314,132 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
     return chat?.getBoundingClientRect().height > 0 ? chat : null;
   }
 
-  function layOut({ host, root, els }) {
+  // ------------------------------------------------------------------ the tab
+  // In one of its layouts YouTube has a rail at the side of the window, with a tab for
+  // each of the things that the sidebar can show. There the tracklist is one of them.
+
+  const TAB_ICON = 'M3 5h12v2H3V5zm0 5h12v2H3v-2zm0 5h8v2H3v-2zm14-10h5v3h-3v8.5a3 3 0 11-2-2.83V5z';
+  const TAB_STYLE = `
+    :host { all: initial; }
+    button { all: unset; display: block; width: 100%; margin-bottom: 16px; color: #f1f1f1; text-align: center; cursor: pointer;
+      font: 400 10px/16px Roboto, Arial, sans-serif; }
+    span { display: grid; place-items: center; width: 48px; height: 48px; margin: 0 auto; border-radius: 8px; }
+    svg { width: 24px; height: 24px; fill: currentColor; }
+    button:hover span, button[aria-selected=true] span { background: rgba(255,255,255,.1); }
+    button:focus-visible span { outline: 2px solid currentColor; }
+    button.light { color: #0f0f0f; }
+    button.light:hover span, button.light[aria-selected=true] span { background: rgba(0,0,0,.05); }
+  `;
+  // While the tracklist shows, what YouTube has open in the sidebar stays open under it,
+  // but does not show, and neither does its tab as the selected one.
+  const OPEN = 'data-tracklister-open';
+  const OPEN_STYLE = `
+    [${OPEN}] ytd-watch-flexy #secondary-inner > :not(tracklister-panel) { display: none !important; }
+    [${OPEN}] ytd-watch-flexy #fixed-side-menu [role=tab][aria-selected=true]:not(:hover) { background: none !important; }
+  `;
+
+  const isVisible = (node) => node?.getBoundingClientRect().width > 0 && node.checkVisibility?.({ visibilityProperty: true }) !== false;
+  const sidebarNode = () => document.querySelector('ytd-watch-flexy #secondary-inner');
+  const tabsOfRail = () => {
+    const tabs = document.querySelector('ytd-watch-flexy #fixed-side-menu [role=tablist]');
+    return isVisible(tabs) ? tabs : null;
+  };
+
+  // Whether the tracklist's tab is selected. It stays so from one set to the next.
+  let tabIsOpen = false;
+
+  function makeTab({ host, onOpen }) {
+    const holder = document.createElement('tracklister-tab');
+    const button = el('button');
+    button.setAttribute('role', 'tab');
+    const box = el('span');
+    box.append(icon(TAB_ICON));
+    button.append(box, 'Tracklist');
+    holder.attachShadow({ mode: 'closed' }).append(el('style', null, TAB_STYLE), button);
+    const pageStyle = el('style', null, OPEN_STYLE);
+    // Until when the sidebar may still be on its way.
+    let opening = 0;
+
+    const show = () => {
+      host.style.display = tabIsOpen ? 'block' : 'none';
+      button.setAttribute('aria-selected', String(tabIsOpen));
+      document.documentElement.toggleAttribute(OPEN, tabIsOpen);
+    };
+    button.addEventListener('click', () => {
+      tabIsOpen = !tabIsOpen;
+      // Only YouTube can open its sidebar, which it does for any of its own tabs. The
+      // first one can be for the videos below the video, so this takes the last.
+      if (tabIsOpen && !isVisible(sidebarNode())) {
+        opening = Date.now() + 1500;
+        [...holder.parentNode.querySelectorAll('[role=tab]')].at(-1)?.click();
+      }
+      settle(holder.parentNode);
+      if (tabIsOpen) onOpen();
+    });
+    // Another tab takes the place of the tracklist. The one that is open under it would
+    // close at a click, so that one is only uncovered.
+    const onClick = (e) => {
+      if (!tabIsOpen || !e.isTrusted) return;
+      const tab = e.target.closest?.('#fixed-side-menu [role=tab]');
+      if (!tab) return;
+      tabIsOpen = false;
+      show();
+      if (tab.getAttribute('aria-selected') !== 'true') return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    };
+    window.addEventListener('click', onClick, true);
+
+    function settle(tabs) {
+      if (tabs.lastElementChild !== holder) tabs.append(holder);
+      if (!pageStyle.isConnected) document.head.append(pageStyle);
+      button.classList.toggle('light', !document.documentElement.hasAttribute('dark'));
+      const sidebar = sidebarNode();
+      if (sidebar && host.parentNode !== sidebar) sidebar.prepend(host);
+      host.classList.add('tab');
+      host.style.cssText = 'flex: 1 1 0; min-height: 0; height: 100%; box-sizing: border-box; padding-bottom: 16px;';
+      if (isVisible(sidebar)) opening = 0;
+      else if (Date.now() > opening) tabIsOpen = false;
+      show();
+    }
+    // Takes away what this has put on the page, apart from the panel.
+    function remove() {
+      holder.remove();
+      host.classList.remove('tab');
+      document.documentElement.removeAttribute(OPEN);
+    }
+    return {
+      settle,
+      remove,
+      destroy() {
+        remove();
+        pageStyle.remove();
+        window.removeEventListener('click', onClick, true);
+      },
+    };
+  }
+
+  function layOut({ host, root, els, revealCurrent }) {
     root.append(els.panel);
+    let tab = null;
     // YouTube can still rearrange its sidebar after the panel is in it. Should another
     // extension want the same place too, this one gives in at some point.
     let moves = 0;
     const settle = () => {
+      const tabs = tabsOfRail();
+      if (tabs) {
+        els.panel.classList.toggle('light', !document.documentElement.hasAttribute('dark'));
+        tab ??= makeTab({ host, onOpen: () => revealCurrent?.() });
+        tab.settle(tabs);
+        return;
+      }
+      tab?.remove();
       // On a live stream the chat comes first, and the panel right under it.
       const chat = onLive ? liveChat() : null;
       const place = chat ? [chat.parentNode, chat.nextElementSibling] : topOfSidebar();
       host.style.cssText = place ? 'display: block; margin-bottom: 16px;' : 'display: none;';
       els.panel.classList.toggle('light', !document.documentElement.hasAttribute('dark'));
+      els.panel.classList.toggle('sharing', laidOut('split-scroll'));
       if (!place) return;
       const [parent, before] = place;
       const inside = host.parentNode === parent;
@@ -324,7 +449,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, wordsOf, saved }) => {
       parent.insertBefore(host, before);
       els.body.scrollTop = scroll;
     };
-    return { settle };
+    return { settle, remove: () => tab?.destroy() };
   }
 
   return {

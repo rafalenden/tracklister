@@ -582,6 +582,25 @@ describe('a YouTube page', () => {
     assert.equal(await place(null, null), null);
   });
 
+  test('has the panel in the sidebar when only the other videos are below the video', async () => {
+    const place = async (visible, twoColumns) => {
+      const sidebar = {
+        firstElementChild: 'playlist', contains: () => false,
+        getBoundingClientRect: () => ({ width: 400 }), checkVisibility: () => visible,
+      };
+      const related = { parentNode: 'below', getBoundingClientRect: () => ({ width: 900 }) };
+      const querySelector = (s) =>
+        s.endsWith('#secondary-inner') ? sidebar : s.endsWith('#related') ? related : s.endsWith('[is-two-columns_]') && twoColumns ? {} : null;
+      const [parent] = (await onYouTube({ document: { cookie: '', querySelector, querySelectorAll: () => [] } })).topOfSidebar();
+      return parent === sidebar ? 'sidebar' : parent;
+    };
+    assert.equal(await place(true, true), 'sidebar');
+    // Nothing is open in it.
+    assert.equal(await place(false, true), 'below');
+    // A narrow window.
+    assert.equal(await place(true, false), 'below');
+  });
+
   test('puts the panel back on top when YouTube rearranges the sidebar, but not forever', async () => {
     const sidebar = {
       children: [{ name: 'panels' }, { name: 'related' }],
