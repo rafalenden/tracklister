@@ -482,7 +482,7 @@
     .links { position: absolute; left: -3px; bottom: 0; height: 18px; display: flex; align-items: center; opacity: 0; pointer-events: none; }
     .row:is(:hover, :has(:focus-visible)) .links { opacity: 1; pointer-events: auto; }
     .row:is(:hover, :has(:focus-visible)) .names:not(:has(+ .links:empty)) .by { visibility: hidden; }
-    /* No gaps in between: those would jump to the song. */
+    /* No gaps in between, where a click would do nothing. */
     .links a, .links button { display: inline-flex; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
     .links button { background: none; border-radius: 0; }
     .links a:hover, .links button:hover, .links button.copied { color: var(--mark-hover); }
@@ -754,9 +754,11 @@
 
     function createRow(e) {
       // All of it jumps to the song, except for the services.
+      // By the path of the click, as the copy button may have changed its icon by now,
+      // and an icon that is gone is no longer inside anything.
       const row = el('div', 'row');
       row.addEventListener('click', (event) => {
-        if (!event.target.closest('.links > *')) seekHandler(Number(row.dataset.start));
+        if (!event.composedPath().includes(links)) seekHandler(Number(row.dataset.start));
       });
       const bpm = el('div', 'bpm');
       const song = el('span', 'song', e.match.title || 'Unknown title');
