@@ -497,12 +497,12 @@
     .svc { display: flex; align-items: center; padding: 0 10px 0 16px; }
     .svc.dragging { background: #2e2e2e; }
     .svc .toggle { display: flex; align-items: center; gap: 8px; flex: 1; padding: 5px 0; cursor: pointer; }
+    .svcs .toggle { cursor: grab; user-select: none; -webkit-user-select: none; }
     .svc.off .name, .svc.off .toggle svg { opacity: .4; }
     .svc svg { width: 15px; height: 15px; fill: #c8c8c8; flex: none; }
     .svc .grip { display: flex; padding: 5px 6px; cursor: grab; touch-action: none; }
     .svc .grip svg { fill: #6f6f6f; }
     .svc .grip:hover svg, .svc.dragging .grip svg { fill: var(--mark-hover); }
-    .svc.dragging .grip { cursor: grabbing; }
     .svc input { accent-color: var(--mark); margin: 0; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
@@ -578,7 +578,7 @@
           toggle.append(box, icon(ICONS[svc.id]), el('span', 'name', svc.id));
           const grip = el('span', 'grip');
           grip.append(icon(GRIP));
-          makeDraggable(row, grip, () => {
+          makeDraggable(row, toggle, grip, () => {
             const order = [...services.querySelectorAll('.svc')].map((r) => r.dataset.id);
             list.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
             changed();
@@ -606,16 +606,42 @@
       );
     }
 
-    // Drag a row by its grip: the row follows the pointer by swapping places
-    // with its neighbours, and `onDrop` runs once when it is released.
-    function makeDraggable(row, grip, onDrop) {
-      grip.addEventListener('pointerdown', (down) => {
-        if (down.button !== 0) return;
-        down.preventDefault();
+    // Drag a row by its grip, icon or name: the row follows the pointer by swapping
+    // places with its neighbours, and `onDrop` runs once when it is released.
+    // A press on the icon or name that stays put is still a click on the checkbox.
+    function makeDraggable(row, toggle, grip, onDrop) {
+      const SLOP = 4; // pixels a press may wander and still be a click
+      let dragged = false;
+      // Letting go of a drag over the label must not tick the box. (A key press
+      // on the box arrives here as a click too, with a `detail` of 0.)
+      toggle.addEventListener('click', (e) => {
+        if (dragged && e.detail) e.preventDefault();
+      });
+      row.addEventListener('pointerdown', (down) => {
+        dragged = false;
+        if (down.button !== 0 || down.target.matches('input')) return;
         const view = row.ownerDocument.defaultView;
-        row.classList.add('dragging');
+        // The hand stays closed wherever the pointer goes: between two swaps it is
+        // over a neighbour, and it may leave the list or the panel altogether.
+        const hands = [row.getRootNode(), row.ownerDocument.documentElement].map((within) => {
+          const style = el('style', null, '* { cursor: grabbing !important; }');
+          return { show: () => within.append(style), hide: () => style.remove() };
+        });
+        const start = () => {
+          dragged = true;
+          row.classList.add('dragging');
+          for (const hand of hands) hand.show();
+        };
+        if (grip.contains(down.target)) {
+          down.preventDefault();
+          start();
+        }
         let moved = false;
         const onMove = (e) => {
+          if (!dragged) {
+            if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < SLOP) return;
+            start();
+          }
           const others = [...row.parentElement.querySelectorAll('.svc')].filter((r) => r !== row);
           const next = others.find((r) => {
             const box = r.getBoundingClientRect();
@@ -631,10 +657,11 @@
           view.removeEventListener('pointerup', onUp, true);
           view.removeEventListener('pointercancel', onUp, true);
           row.classList.remove('dragging');
+          for (const hand of hands) hand.hide();
           if (moved) onDrop();
         };
         // Listen on the window: moving the row in the DOM mid-drag would drop
-        // a pointer capture held by its grip.
+        // a pointer capture held by anything in it.
         view.addEventListener('pointermove', onMove, true);
         view.addEventListener('pointerup', onUp, true);
         view.addEventListener('pointercancel', onUp, true);
