@@ -37,6 +37,44 @@ test('building a tracklist leaves the samples in their order', () => {
   assert.deepEqual(samples.map((s) => s.time), [70, 10]);
 });
 
+describe('half or double the tempo', () => {
+  // Samples of one song, half a minute apart, that play `speed` times as fast as it is.
+  const tempo = (bpms, genres, speed = 1) =>
+    api.buildTracklist(
+      bpms.map((bpm, i) => ({ time: 10 + 30 * i, bpm, match: { artist: 'A', title: 'One', matchOffset: 30 * i * speed, ...(genres && { genres }) } }))
+    )[0].tempo;
+
+  test('dance music is counted the way DJs do', () => {
+    assert.equal(tempo([87, 87], ['Dance']).own, 174);
+    assert.equal(tempo([174, 174], ["Jungle/Drum'n'bass", 'Music']).own, 174);
+    assert.equal(tempo([70, 70], ['Electronic']).own, 140);
+    assert.equal(tempo([125, 125], ['Deep House']).own, 125);
+  });
+  test('other music is not', () => {
+    assert.equal(tempo([180, 180], ['Hip-Hop/Rap']).own, 90);
+    assert.equal(tempo([90, 90], ['Hip-Hop/Rap', 'Dance']).own, 90);
+    assert.equal(tempo([172, 172], ['Pop']).own, 86);
+    assert.equal(tempo([180, 180], ['Dancehall']).own, 90);
+    assert.equal(tempo([176, 176], ['Downtempo', 'Electronic']).own, 88);
+  });
+  test('a song nothing is known about counts as dance music', () => {
+    assert.equal(tempo([87, 87]).own, 174);
+    assert.equal(tempo([87, 87], []).own, 174);
+  });
+  test('samples measured at half and at double agree', () => {
+    // As scans saved earlier have them, with one that is off.
+    assert.equal(tempo([116, 174, 87, 87.2], ['Dance']).own, 174);
+    assert.equal(tempo([116, 174, 87, 87.2], ['Hip-Hop/Rap']).own, 87);
+  });
+  test('the tempo as played is doubled along with it', () => {
+    // Drum and bass played 3% faster, measured at half its tempo.
+    const { own, played, exact } = tempo([89.6, 89.6], ['Dance'], 1.03);
+    assert.ok(Math.abs(own - 179.2 / 1.03) < 0.01, `${own}`);
+    assert.equal(played, 179.2);
+    assert.equal(exact, true);
+  });
+});
+
 test('uncertain songs are copied unless the setting leaves them out', async () => {
   const { prefs, toText } = await loadContent();
   const entries = [

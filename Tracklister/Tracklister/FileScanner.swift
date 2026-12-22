@@ -31,6 +31,8 @@ nonisolated struct SampleMatch: Sendable {
     var under = false
     /// Tempo of the slice as it plays in the file, if it has a steady beat.
     var bpm: Double?
+    /// Styles Shazam files the song under, which say how its tempo is counted.
+    var genres: [String] = []
 
     /// The same for every sample of a song.
     var songKey: String { TempoSearch.songKey(artist: artist, title: title) }
@@ -160,7 +162,8 @@ nonisolated enum FileScanner {
                     artist: item.artist ?? "",
                     matchOffset: item.matchOffset,
                     appleMusicURL: item.appleMusicURL,
-                    artworkURL: item.artworkURL)
+                    artworkURL: item.artworkURL,
+                    genres: item.genres)
             case .noMatch:
                 return nil
             case .error(let error, _):
@@ -265,12 +268,17 @@ nonisolated enum FileScanner {
     static func tempo(of samples: [SampleMatch]) -> SongTempo? {
         // Underneath another song, that one's beat is measured.
         let own = samples.filter { !$0.under }
-        guard let played = BeatTempo.agreed(own.compactMap(\.bpm)) else { return nil }
+        guard let measured = BeatTempo.agreed(own.compactMap(\.bpm)) else { return nil }
         let speeds = own.flatMap { a in
             own.filter { $0.time > a.time && inStep(a, $0) }.map { ($0.matchOffset - a.matchOffset) / ($0.time - a.time) }
         }
-        let speed = BeatTempo.median(speeds)
-        return SongTempo(own: played / (speed ?? 1 / own[0].rate), played: played, exact: speed != nil)
+        let exact = BeatTempo.median(speeds)
+        let speed = exact ?? 1 / own[0].rate
+        // Half and double the tempo fit the same beat: the song's style says
+        // which of them it is.
+        let tempo = BeatTempo.fold(measured / speed, into: BeatTempo.range(genres: own.flatMap(\.genres)))
+        // Doubled or halved along with it.
+        return SongTempo(own: tempo, played: measured * (tempo / (measured / speed)), exact: exact != nil)
     }
 
     /// A song first recognised well into it, which was either mixed in quietly

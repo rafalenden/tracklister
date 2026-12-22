@@ -337,6 +337,7 @@ enum TrackIdentifier {
         if let url = item.appleMusicURL { info["appleMusicURL"] = url.absoluteString }
         if let url = item.webURL { info["webURL"] = url.absoluteString }
         if let url = item.artworkURL { info["artworkURL"] = url.absoluteString }
+        if !item.genres.isEmpty { info["genres"] = item.genres }
         return info
     }
 

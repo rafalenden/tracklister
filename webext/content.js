@@ -126,6 +126,27 @@
     return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
   };
 
+  // Half and double a tempo fit the same beat, and which of them a song is said
+  // to have is a habit that goes with its style: DJs count dance music between
+  // 95 and 190 (drum and bass at 174, not at 87), and other music is counted
+  // between 80 and 160 (hip-hop at 90, not at 180). Nothing known about a song
+  // counts as dance music, which is what DJ sets mostly are.
+  const DANCE = ['dance', 'electro', 'house', 'techno', 'trance', 'drum', 'jungle', 'break', 'garage', 'hardcore', 'dubstep', 'bass'];
+  // Not counted that way, even when Shazam files them under dance as well.
+  const NOT_DANCE = ['hip-hop', 'hip hop', 'rap', 'r&b', 'reggae', 'dancehall', 'downtempo', 'ambient', 'lounge', 'chill'];
+  function tempoRange(genres) {
+    const names = genres.map((g) => String(g).toLowerCase());
+    const has = (words) => names.some((name) => words.some((word) => name.includes(word)));
+    return !names.length || (has(DANCE) && !has(NOT_DANCE)) ? [95, 190] : [80, 160];
+  }
+  // Half or double `tempo`, as often as it takes to be within the range.
+  function foldTempo(tempo, [low, high]) {
+    if (!(tempo > 0)) return tempo;
+    while (tempo < low) tempo *= 2;
+    while (tempo >= high) tempo /= 2;
+    return tempo;
+  }
+
   // Tempo of a song in beats per minute: `own` at its normal speed and `played`
   // as it plays in the set. What is measured is the latter; how fast its
   // samples move through the song tells the former. Unless that is known
@@ -133,17 +154,28 @@
   function tempoOf(samples) {
     // Underneath another song, that one's beat is measured.
     const own = samples.filter((s) => !s.under);
-    // Single measurements can be off, usually by a factor of two or during a
-    // transition, so the one most samples agree on counts.
+    // Single measurements can be off, during a transition for instance, so the
+    // one most samples agree on counts. Half and double are the same tempo
+    // here: each sample is compared at the doubling nearest to the other.
     const tempos = own.map((s) => s.bpm).filter((x) => x > 0);
-    const groups = tempos.map((x) => tempos.filter((y) => Math.abs(y / x - 1) <= 0.02));
+    const groups = tempos.map((x) => {
+      const near = tempos.map((y) => [y, y / 2 ** Math.round(Math.log2(y / x))]).filter(([, moved]) => Math.abs(moved / x - 1) <= 0.02);
+      return { tempos: near.map(([, moved]) => moved), unchanged: near.filter(([y, moved]) => y === moved).length };
+    });
     if (!groups.length) return null;
-    const played = median(groups.reduce((a, b) => (b.length > a.length ? b : a)));
+    // Among the largest groups, the one most samples were measured at.
+    const most = groups.reduce((a, b) =>
+      b.tempos.length > a.tempos.length || (b.tempos.length === a.tempos.length && b.unchanged > a.unchanged) ? b : a
+    );
+    const measured = median(most.tempos);
     const speeds = own.flatMap((a) =>
       own.filter((b) => b.time > a.time && inStep(a, b)).map((b) => (b.match.matchOffset - a.match.matchOffset) / (b.time - a.time))
     );
     const speed = speeds.length ? median(speeds) : 1 / (own[0].rate ?? 1);
-    return { own: played / speed, played, exact: speeds.length > 0 };
+    // The song's style says whether it is this tempo or half of it.
+    const tempo = foldTempo(measured / speed, tempoRange(own.flatMap((s) => s.match.genres ?? [])));
+    // Doubled or halved along with it.
+    return { own: tempo, played: measured * (tempo / (measured / speed)), exact: speeds.length > 0 };
   }
 
   function buildTracklist(samples) {

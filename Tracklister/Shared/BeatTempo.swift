@@ -12,8 +12,22 @@ import Foundation
 
 nonisolated enum BeatTempo {
 
-    /// Tempos that are considered, in beats per minute.
-    static let range = 65.0...190.0
+    /// Tempos that can be told apart by listening, in beats per minute. A beat
+    /// lines up with itself at half its tempo just as well, so this spans one
+    /// doubling; which half a song is said to have goes by its style.
+    private static let heard = 65.0..<130.0
+
+    /// Where DJs count dance music: drum and bass at 174, not at 87.
+    static let danceRange = 95.0..<190.0
+    /// Where other music is counted: hip-hop at 90, not at 180.
+    static let otherRange = 80.0..<160.0
+
+    /// Styles counted the way dance music is, and those that are not even
+    /// when Shazam files them under dance or electronic as well.
+    private static let danceWords = [
+        "dance", "electro", "house", "techno", "trance", "drum", "jungle", "break", "garage", "hardcore", "dubstep", "bass",
+    ]
+    private static let otherWords = ["hip-hop", "hip hop", "rap", "r&b", "reggae", "dancehall", "downtempo", "ambient", "lounge", "chill"]
 
     /// How well the beats have to line up (1 is perfectly) to count as a beat.
     private static let threshold = 0.1
@@ -24,6 +38,7 @@ nonisolated enum BeatTempo {
     private static let bandEdges = [30.0, 60, 120, 200, 300, 450, 700, 1000, 1500, 2200, 3200, 4700, 7000, 10_000, 15_000]
 
     /// Beats per minute of mono audio, or nil when no steady beat is heard.
+    /// Whether it is this or half of it cannot be heard: see `range(genres:)`.
     static func measure(_ samples: [Float], sampleRate: Double) -> Double? {
         let onsets = onsets(samples, sampleRate: sampleRate)
         let longest = min(Int(8.2 * framesPerSecond), onsets.count * 3 / 4)
@@ -55,18 +70,42 @@ nonisolated enum BeatTempo {
             }
             return count > 0 ? sum / count / likeness[0] : 0
         }
-        func best(_ tempos: StrideThrough<Double>, beats: Int, weight: (Double) -> Double = { _ in 1 }) -> Double {
-            tempos.map { ($0, score($0, beats: beats) * weight($0)) }.max { $0.1 < $1.1 }!.0
-        }
 
-        // Half and double the tempo line up nearly as well, so the usual range
-        // for music is preferred. Looking further ahead then makes it precise.
-        let rough = best(stride(from: range.lowerBound, through: range.upperBound, by: 0.25), beats: 8) {
-            let octaves = log2($0 / 125)
-            return exp(-octaves * octaves / 1.0)
+        // Other tempos line up with some of the beats too: two thirds of the
+        // real one with every third beat, for instance. Only the real one also
+        // lines up at every second beat and halfway between beats, so all
+        // three count.
+        func fit(_ bpm: Double) -> Double {
+            score(bpm / 2, beats: 8) + score(bpm, beats: 8) + score(bpm * 2, beats: 8)
         }
+        let rough = stride(from: heard.lowerBound, to: heard.upperBound, by: 0.25).max { fit($0) < fit($1) }!
         guard score(rough, beats: 8) >= threshold else { return nil }
-        return best(stride(from: rough * 0.985, through: rough * 1.015, by: 0.02), beats: 32)
+
+        // Looking further ahead then makes it precise.
+        let tempo = fold(rough, into: danceRange)
+        return stride(from: tempo * 0.985, through: tempo * 1.015, by: 0.02)
+            .max { score($0, beats: 32) < score($1, beats: 32) }!
+    }
+
+    /// The range a song's tempo is given in. Half and double a tempo fit the
+    /// same beat, and which of them a song is said to have is a habit that
+    /// goes with its style. Nothing known about it counts as dance music,
+    /// which is what DJ sets mostly are.
+    static func range(genres: [String]) -> Range<Double> {
+        let names = genres.map { $0.lowercased() }
+        func has(_ words: [String]) -> Bool {
+            names.contains { name in words.contains { name.contains($0) } }
+        }
+        return names.isEmpty || (has(danceWords) && !has(otherWords)) ? danceRange : otherRange
+    }
+
+    /// Half or double `tempo`, as often as it takes to be within `range`.
+    static func fold(_ tempo: Double, into range: Range<Double>) -> Double {
+        guard tempo > 0, range.lowerBound > 0, range.upperBound >= range.lowerBound * 2 else { return tempo }
+        var tempo = tempo
+        while tempo < range.lowerBound { tempo *= 2 }
+        while tempo >= range.upperBound { tempo /= 2 }
+        return tempo
     }
 
     /// How much louder the sound gets, 100 times a second.
@@ -120,11 +159,18 @@ nonisolated enum BeatTempo {
     }
 
     /// The tempo most samples agree on, within 2%. Single ones can be off,
-    /// usually by a factor of two or during a transition.
+    /// during a transition for instance. Half and double count as the same
+    /// tempo here, and the answer is the one most samples were measured at.
     static func agreed(_ tempos: [Double]) -> Double? {
-        let groups = tempos.map { tempo in tempos.filter { abs($0 / tempo - 1) <= 0.02 } }
-        guard let group = groups.max(by: { $0.count < $1.count }) else { return nil }
-        return median(group)
+        let tempos = tempos.filter { $0 > 0 }
+        let groups = tempos.map { tempo -> (count: Int, unchanged: Int, tempos: [Double]) in
+            // Every sample at the doubling nearest to this one.
+            let near = tempos.map { (measured: $0, moved: $0 / pow(2, log2($0 / tempo).rounded())) }
+                .filter { abs($0.moved / tempo - 1) <= 0.02 }
+            return (near.count, near.filter { $0.measured == $0.moved }.count, near.map(\.moved))
+        }
+        guard let group = groups.max(by: { ($0.count, $0.unchanged) < ($1.count, $1.unchanged) }) else { return nil }
+        return median(group.tempos)
     }
 
     static func median(_ values: [Double]) -> Double? {
