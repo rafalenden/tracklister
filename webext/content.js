@@ -577,7 +577,6 @@
           });
           toggle.append(box, icon(ICONS[svc.id]), el('span', 'name', svc.id));
           const grip = el('span', 'grip');
-          grip.title = 'Drag to reorder';
           grip.append(icon(GRIP));
           makeDraggable(row, grip, () => {
             const order = [...services.querySelectorAll('.svc')].map((r) => r.dataset.id);
@@ -655,7 +654,7 @@
       const dot = el('span', 'dot');
       const status = el('span', 'status');
       const gear = el('button', 'gear');
-      gear.title = 'Settings';
+      gear.setAttribute('aria-label', 'Settings');
       gear.append(icon(GEAR));
       header.append(dot, el('span', 'title', 'Tracklist'), status, gear);
       const bar = el('div', 'bar');
