@@ -895,6 +895,9 @@
   // ------------------------------------------------------------------ seek
 
   let seekCount = 0;
+  // Where a jump that has not landed yet is going. Until it has, the player is
+  // somewhere else: a set that was not playing starts at its beginning first.
+  let seekTarget = null;
 
   // Moves the site's own player, never reloading the page. Resolves whether it got there.
   // This has to reach the player right here in the user's click, without waiting for
@@ -907,7 +910,19 @@
     const stale = () => seq !== seekCount || page !== site.pageKey();
     // Whole seconds: that is what the list shows and what the player's clock
     // can confirm. (Start times are stored with fractions.)
-    return site.seek(Math.floor(sec), track, stale);
+    const target = Math.floor(sec);
+    // The song is marked at once, not only when the player has got there.
+    seekTarget = target;
+    showPlaying();
+    const landed = () => {
+      if (seq === seekCount) seekTarget = null;
+    };
+    return site.seek(target, track, stale).finally(landed);
+  }
+
+  // Marks the song that plays right now, or the one a jump is on its way to.
+  function showPlaying() {
+    ui.highlight(!current ? null : current.live ? nowPlaying : seekTarget ?? site.position(current));
   }
 
   // ------------------------------------------------------------------ scan
@@ -1524,6 +1539,7 @@
     const alive = () => id === runId;
     current = null;
     nowPlaying = null;
+    seekTarget = null;
     site.leave?.(ui);
     const track = await site.loadTrack(alive);
     if (!alive()) return;
@@ -1562,7 +1578,5 @@
 
   // Follow the site's player: highlight the song playing right now.
   setInterval(() => ui.settle(), 300);
-  setInterval(() => {
-    ui.highlight(!current ? null : current.live ? nowPlaying : site.position(current));
-  }, 500);
+  setInterval(showPlaying, 500);
 })();

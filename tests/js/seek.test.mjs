@@ -150,6 +150,65 @@ describe('jumping to a song', () => {
   });
 });
 
+describe('marking the song that was jumped to', () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+  // A set that is not playing yet, with a note of every place that gets marked.
+  async function waiting() {
+    const { api, state } = await player({ href: null, playing: false, blocked: true });
+    const marks = [];
+    api.ui.highlight = (at) => marks.push(at);
+    api.setCurrent(track);
+    return { api, state, marks };
+  }
+
+  test('it is marked at once, and not the song that the set starts with', async () => {
+    const { api, state, marks } = await waiting();
+    const jump = api.seekTo(1800.7, track);
+    assert.deepEqual(marks, [1800]);
+    // The set is in the player by now, at its beginning.
+    await pause();
+    assert.ok(api.site.position(track) < 5);
+    api.showPlaying();
+    assert.deepEqual(marks, [1800, 1800]);
+    Object.assign(state, { blocked: false, playing: true });
+    assert.equal(await jump, true);
+  });
+  test('the player decides again once the jump has landed', async () => {
+    const { api, state, marks } = await waiting();
+    const jump = api.seekTo(1800, track);
+    Object.assign(state, { blocked: false, playing: true });
+    await jump;
+    state.pos = 2400;
+    api.showPlaying();
+    assert.ok(marks.at(-1) >= 2400 && marks.at(-1) < 2405, `marked ${marks.at(-1)}`);
+  });
+  test('an older jump that gives up leaves the mark of the newer one', async () => {
+    const { api, state, marks } = await waiting();
+    const older = api.seekTo(600, track);
+    const newer = api.seekTo(1800, track);
+    assert.equal(await older, false);
+    api.showPlaying();
+    assert.equal(marks.at(-1), 1800);
+    Object.assign(state, { blocked: false, playing: true });
+    assert.equal(await newer, true);
+  });
+  test('a jump that never lands gives the mark back to the player', async () => {
+    const { api, marks } = await waiting();
+    const realNow = Date.now;
+    const jump = api.seekTo(1800, track);
+    await pause();
+    // Long after the jump has stopped waiting for the set to start.
+    Date.now = () => realNow() + 60000;
+    try {
+      assert.equal(await jump, false);
+    } finally {
+      Date.now = realNow;
+    }
+    api.showPlaying();
+    assert.ok(marks.at(-1) < 5, `marked ${marks.at(-1)}`);
+  });
+});
+
 describe('recognising the track in the player', () => {
   test('links are compared by user and track only', async () => {
     const { samePath } = (await player()).api;
