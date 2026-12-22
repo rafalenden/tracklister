@@ -460,28 +460,35 @@
     .time { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.7); color: #fff;
       font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .12s; }
     .art:hover .time, .art:focus-visible .time { opacity: 1; }
-    /* The badge follows the last word of the artist. After one that does not fit on
-       two lines it has a place of its own, so that it is not cut off with the name. */
-    .by { margin-top: 2px; }
-    .by .artist { margin-right: 8px; }
-    .by.long { display: flex; align-items: flex-end; }
+    /* The badge follows the last word of the title. After one that does not fit on
+       two lines it has a place of its own, so that it is not cut off with the title. */
+    .head .song { margin-right: 8px; }
+    .head.long { display: flex; align-items: flex-end; }
     .bpm { display: inline-block; flex: none; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.1); color: #c8c8c8;
       font-size: 10px; font-weight: 600; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .by > :empty { display: none; }
+    .bpm:empty { display: none; }
     .art svg { width: 16px; height: 16px; fill: #8c8c8c; }
     .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .meta { position: relative; min-width: 0; flex: 1; }
     .names { overflow-wrap: anywhere; }
-    .song, .long .artist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    .long .song, .artist { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
     .links a { text-decoration: none; }
     .song { font-weight: 600; }
-    .artist { color: #a0a0a0; }
-    /* The services take the place of the artist while the song is pointed at, so
-       that they need no room of their own and nothing moves. All of them fit on one
-       line in the 320 pixels of the smaller cover. */
-    .links { position: absolute; left: -3px; bottom: 0; height: 18px; display: flex; align-items: center; opacity: 0; pointer-events: none; }
+    /* Has its line also without a name, so that the services never cover the title. */
+    .artist { margin-top: 2px; min-height: 18px; color: #a0a0a0; }
+    /* The services show at the right while the song is pointed at. They lie over the end
+       of the artist's last line, which fades out before them, so that they need no room
+       of their own and nothing moves. Each is 20 pixels wide, and all of them fit on one
+       line in the 320 pixels of the smaller cover. The padding reaches the edges of the
+       row, so that a click just beside a service does not jump to the song. */
+    .links { position: absolute; right: -16px; bottom: -8px; height: 18px; padding: 4px 13px 8px 6px; cursor: default; display: flex; align-items: center; opacity: 0; pointer-events: none; }
     .row:is(:hover, :has(:focus-visible)) .links { opacity: 1; pointer-events: auto; }
-    .row:is(:hover, :has(:focus-visible)) .names:not(:has(+ .links:empty)) .by { visibility: hidden; }
+    .row:is(:hover, :has(:focus-visible)) .names:not(:has(+ .links:empty)) .artist {
+      --clear: calc(var(--services) * 20px);
+      mask: linear-gradient(#000 0 0) top / 100% calc(100% - 18px) no-repeat,
+        linear-gradient(to left, transparent var(--clear), #000 calc(var(--clear) + 28px)) bottom / 100% 18px no-repeat;
+    }
+    .links:empty { display: none; }
     /* No gaps in between, where a click would do nothing. */
     .links a, .links button { display: inline-flex; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
     .links button { background: none; border-radius: 0; }
@@ -744,16 +751,16 @@
     const rows = new Map();
     let seekHandler = () => {};
 
-    // Whether the artist and the badge take more than two lines depends on the width of
+    // Whether the title and the badge take more than two lines depends on the width of
     // the panel and the font of the site, so it is measured, again whenever that changes.
     let fitting = null;
-    function fit(by) {
-      by.classList.remove('long');
-      by.classList.toggle('long', by.offsetHeight > 2.5 * parseFloat(getComputedStyle(by).lineHeight));
+    function fit(head) {
+      head.classList.remove('long');
+      head.classList.toggle('long', head.offsetHeight > 2.5 * parseFloat(getComputedStyle(head).lineHeight));
     }
 
     function createRow(e) {
-      // All of it jumps to the song, except for the services.
+      // All of it jumps to the song, except for the services and the edge around them.
       // By the path of the click, as the copy button may have changed its icon by now,
       // and an icon that is gone is no longer inside anything.
       const row = el('div', 'row');
@@ -763,6 +770,8 @@
       const bpm = el('div', 'bpm');
       const song = el('span', 'song', e.match.title || 'Unknown title');
       const artist = el('span', 'artist', e.match.artist || '');
+      const head = el('div', 'head');
+      head.append(song, bpm);
       const setTempo = (tempo) => {
         const label = tempo ? `${Math.round(tempo.own)} BPM` : '';
         if (bpm.textContent !== label) bpm.textContent = label;
@@ -795,11 +804,9 @@
       setArt(e.match.artworkURL);
       const meta = el('div', 'meta');
       const names = el('div', 'names');
-      const by = el('div', 'by');
-      by.append(artist, bpm);
       fitting ??= new ResizeObserver((changes) => changes.forEach((change) => fit(change.target)));
-      fitting.observe(by);
-      names.append(song, by);
+      fitting.observe(head);
+      names.append(head, artist);
       meta.append(names);
       const links = el('div', 'links');
       const copyButton = (text, title) => {
@@ -832,6 +839,7 @@
             return a;
           })
         );
+        meta.style.setProperty('--services', links.childElementCount);
       };
       renderLinks();
       meta.append(links);
