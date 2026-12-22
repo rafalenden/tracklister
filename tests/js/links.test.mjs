@@ -10,10 +10,15 @@ const match = {
 };
 
 describe('service links', () => {
-  test('every service but Deezer, Discogs and More is on by default, in order', async () => {
+  test('every service but Deezer, Discogs and Songlink is on by default, in order', async () => {
     const { serviceLinks, SERVICE_IDS } = await loadContent();
-    const off = ['Deezer', 'Discogs', 'More…'];
+    const off = ['Deezer', 'Discogs', 'Songlink'];
     assert.deepEqual(serviceLinks(match).map(([id]) => id), SERVICE_IDS.filter((id) => !off.includes(id)));
+  });
+  test('copying the song comes last, after Songlink', async () => {
+    const { prefs, serviceLinks } = await loadContent();
+    for (const s of prefs.services) s.on = true;
+    assert.deepEqual(serviceLinks(match).slice(-2).map(([id]) => id), ['Songlink', 'Copy song']);
   });
   test('searches are escaped', async () => {
     const { serviceLinks } = await loadContent();
@@ -25,7 +30,7 @@ describe('service links', () => {
     const { prefs, serviceLinks } = await loadContent();
     for (const s of prefs.services) s.on = true;
     const ids = serviceLinks({ ...match, appleMusicURL: 'javascript:alert(1)', webURL: 'http://shazam.com' }).map(([id]) => id);
-    for (const id of ['Apple Music', 'Shazam', 'More…']) assert.ok(!ids.includes(id), id);
+    for (const id of ['Apple Music', 'Shazam', 'Songlink']) assert.ok(!ids.includes(id), id);
   });
   test('a song found through its SoundCloud upload links to it', async () => {
     const { serviceLinks } = await loadContent();
@@ -70,10 +75,16 @@ describe('preferences', () => {
     const { prefs } = await loadContent({ storage });
     assert.deepEqual(prefs.services[0], { id: 'Discogs', on: true });
   });
+  test('Songlink keeps the place and the switch it had as "More…"', async () => {
+    const storage = fakeStorage({ prefs: { services: [{ id: 'More…', on: false }, { id: 'Tidal', on: true }] } });
+    const { prefs } = await loadContent({ storage });
+    assert.deepEqual(prefs.services.slice(0, 2), [{ id: 'Songlink', on: false }, { id: 'Tidal', on: true }]);
+    assert.equal(prefs.services.filter((s) => s.id === 'Songlink').length, 1);
+  });
   test('defaults stay when storage fails', async () => {
     const storage = { ...fakeStorage(), get: () => Promise.reject(new Error('no storage')) };
     const { prefs } = await loadContent({ storage });
-    assert.deepEqual(prefs.services.filter((s) => !s.on).map((s) => s.id), ['Deezer', 'Discogs', 'More…']);
+    assert.deepEqual(prefs.services.filter((s) => !s.on).map((s) => s.id), ['Deezer', 'Discogs', 'Songlink']);
     assert.equal(prefs.flipped, false);
   });
 });
