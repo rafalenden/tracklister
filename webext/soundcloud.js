@@ -486,35 +486,51 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
        player. */
     .panel {
       background: rgba(20,20,20,.72); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-      border-radius: 10px; pointer-events: auto; transition: height .2s ease, background-color .15s, clip-path .15s;
+      /* It stays solid until the corner is on its way back. */
+      border-radius: 10px; pointer-events: auto; transition: background-color .15s .15s, clip-path .15s ease;
       /* Without the corner that is folded over. */
       clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--fold)), calc(100% - var(--fold)) 100%, 0 100%);
     }
+    .panel.open { background: #212121; transition: background-color .15s; }
+    .panel.flat { clip-path: none; }
+    /* What the panel is seen through while it opens: see move(). */
+    .sheet { position: absolute; inset: 0 0 auto; overflow: hidden; border-radius: 10px; pointer-events: none; }
+    .sheet.moving .actions { position: relative; z-index: 1; background: #212121; box-shadow: 0 2px #212121; }
     /* Turned over, so that the cover can be seen and clicked. */
     .panel.flipped:not(.turning) { visibility: hidden; }
     /* The folded corner: of the list, with the cover under it, or the other way round. */
     :host { --fold: 34px; }
-    .flip { position: absolute; z-index: 1; right: 0; top: calc(var(--paper) - var(--fold)); width: var(--fold); height: var(--fold);
-      padding: 0; border-radius: 7px 0 10px; box-shadow: -3px -3px 5px rgba(0,0,0,.35);
-      transition: top .2s ease, width .15s, height .15s; pointer-events: auto; }
-    /* The back of the paper up to the crease, then its shadow on what is under it. */
-    .flip, .flip:hover { background: linear-gradient(135deg, #f4f4f4 10%, #d0d0d0 36%, #8a8a8a 50%, rgba(0,0,0,.6) 50%, transparent 78%); }
-    .flip.flipped { background-color: #2b2b2b; }
-    .flip:hover, .flip:hover ~ .panel { --fold: 46px; }
+    /* Hangs from its bottom edge, so that it stays in the corner whatever its size is.
+       Its shadow may only fall on the paper, not outside the box. */
+    .flip { position: absolute; z-index: 1; right: 0; top: var(--paper); translate: 0 -100%; width: var(--fold); height: var(--fold);
+      padding: 0; clip-path: inset(-9px 0 0 -9px); transition: width .15s ease, height .15s ease; pointer-events: auto; }
+    .flip, .flip:hover { background: none; }
+    .flip i { position: absolute; inset: 0; border-radius: 7px 0 10px; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+    /* What is under the open panel: a box has no shadow under itself. */
+    .flip .ground { background: linear-gradient(135deg, transparent 50%, rgba(0,0,0,.35) 50%); border-bottom-right-radius: 7px; opacity: 0; }
+    /* The shadow at the crease, on what is under the paper. */
+    .flip .fold { background: linear-gradient(135deg, transparent 50%, rgba(0,0,0,.6) 50%, transparent 78%); }
+    .flip.flipped .fold { background-color: #2b2b2b; }
+    /* The two sides of the corner, up to the crease. It swings over that while the panel
+       opens, until its front lies flat. */
+    .flip .back { background: linear-gradient(135deg, #f4f4f4 10%, #d0d0d0 36%, #8a8a8a 50%, transparent 50%); box-shadow: -3px -3px 4px rgba(0,0,0,.35); }
+    .flip .front { background: linear-gradient(135deg, transparent calc(50% - 1px), #212121 calc(50% - 1px)); transform: rotate3d(1, -1, 0, -180deg); }
+    .flip:hover, .flip:hover ~ .sheet { --fold: 46px; }
+    .flip.open { pointer-events: none; }
+    .flip.flat { opacity: 0; }
     /* While the page turns, it has no folded corner: that grows back afterwards. */
-    .flip.turning, .flip.turning ~ .panel { --fold: 0px; }
+    .flip.turning, .flip.turning ~ .sheet { --fold: 0px; }
     .flip.turning { visibility: hidden; }
     .panel.turning { transition: none; pointer-events: none; }
     .page { display: none; position: absolute; z-index: 2; inset: 0 0 auto; border-radius: 10px; pointer-events: none; }
     .flip.turning ~ .page { display: block; }
-    .panel.open { background: #212121; }
     /* The shadow of the open panel, which would cut off its own. As a filter around the
        panel it would turn off the blur at once, and the bare cover would flash up. */
     .shade { position: absolute; inset: 0 0 auto; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.5);
-      opacity: 0; pointer-events: none; transition: height .2s ease, opacity .15s; }
+      opacity: 0; transform-origin: top; pointer-events: none; transition: opacity .15s; }
     .shade.open { opacity: 1; }
     .flip.turning ~ .shade { display: none; }
-    @media (prefers-reduced-motion: reduce) { .panel, .flip, .shade { transition: none; } }
+    @media (prefers-reduced-motion: reduce) { .panel, .panel.open, .flip, .shade { transition: none; } }
     .panel:not(.open) .bar { background: rgba(255,255,255,.12); }
     .panel:not(.open) .row { border-top-color: rgba(255,255,255,.1); }
     .panel:not(.open) .status, .panel:not(.open) .artist, .panel:not(.open) .gear, .panel:not(.open) .bpm { color: #e0e0e0; }
@@ -647,6 +663,11 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     // Turns the panel over to show the cover, and back. It comes first, so that
     // pointing at it can fold the corner of the panel further.
     const flip = el('button', 'flip');
+    const [back, front] = [el('i', 'back'), el('i', 'front')];
+    const ground = el('i', 'ground');
+    flip.append(ground, el('i', 'fold'), back, front);
+    const sheet = el('div', 'sheet');
+    sheet.append(panel);
     const page = el('div', 'page');
     const shade = el('div', 'shade');
     const showFlip = (flipped) => {
@@ -659,6 +680,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     // The page on top is turned: the panel, or the cover with the panel under it.
     const turn = () => {
       if (turning) return;
+      land();
       const toCover = !panel.classList.contains('flipped');
       prefs.flipped = toCover;
       savePrefs();
@@ -668,7 +690,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
         showFlip(toCover);
         panel.classList.remove('turning');
         panel.style.clipPath = '';
-        fit();
+        fit(true);
         // Lets the corner fold over again from nothing.
         flip.getBoundingClientRect();
         flip.classList.remove('turning');
@@ -696,10 +718,10 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
       requestAnimationFrame(frame);
     };
     flip.addEventListener('click', turn);
-    root.append(flip, shade, panel, page);
+    root.append(flip, shade, sheet, page);
     for (const type of ['mouseleave', 'focusin', 'focusout']) panel.addEventListener(type, () => fit());
     flip.addEventListener('mouseleave', () => fit());
-    // The folded corner moves down as the panel opens. So that it does not run
+    // The folded corner unfolds as the panel opens. So that it does not slip
     // away from a pointer on its way there, opening takes a moment, and does not
     // happen at all close to the corner.
     let opening = null;
@@ -736,10 +758,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     // Songs that come in and the settings change its height.
     // What fit() changes itself must not count: it would call itself forever,
     // which freezes the page.
-    const watcher = new MutationObserver(() => {
-      fit();
-      watcher.takeRecords();
-    });
+    const watcher = new MutationObserver(() => fit());
     watcher.observe(panel, { childList: true, subtree: true, attributeFilter: ['class'] });
 
     // A cover for a page without one, in a colour of the track's own.
@@ -789,6 +808,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
       missingSince = null;
       const parent = cover.closest('main, #content');
       if (host.parentNode !== parent) {
+        land();
         const scroll = body.scrollTop;
         parent.append(host);
         body.scrollTop = scroll;
@@ -806,29 +826,96 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
       fit();
     }
 
+    // The height of the panel, whether its corner is unfolded, and the animation that
+    // is on its way there.
+    let size = null;
+    let motion = null;
+
+    // Changes the height of the panel. Animating the height itself would lay out all
+    // songs and blur the cover again for every frame, which stutters. So the panel gets
+    // the larger height at once and is pushed up behind the top edge of the sheet, out of
+    // sight, while its contents are pushed down by as much and so stay where they are.
+    // Only finished layers move that way, the corner and the shadow along with them.
+    function move(height, open, scroll, instant) {
+      // Rounding can make a pixel of difference, which is not worth another animation.
+      if (size?.open === open && Math.abs(size.height - height) <= (open ? 1 : 0)) return;
+      const last = size;
+      const seen = motion ? panel.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top : last?.height;
+      const angle = motion ? motion.angle() : last?.open ? 180 : 0;
+      const late = motion?.slack() ?? 0;
+      motion?.stop();
+      motion = null;
+      size = { height, open };
+      const lie = () => {
+        for (const box of [panel, sheet, shade]) box.style.height = `${height}px`;
+        flip.style.setProperty('--paper', `${height}px`);
+        for (const box of [panel, flip]) box.classList.toggle('flat', open);
+        sheet.classList.remove('moving');
+      };
+      if (!last || instant || (!open && !last.open) || matchMedia('(prefers-reduced-motion: reduce)').matches) return lie();
+      const tall = Math.max(seen, height);
+      for (const box of [panel, sheet, shade]) box.style.height = `${tall}px`;
+      flip.style.setProperty('--paper', `${tall}px`);
+      for (const box of [panel, flip]) box.classList.remove('flat');
+      sheet.classList.add('moving');
+      const [from, to] = [tall - seen, tall - height];
+      const timing = { duration: 300, easing: 'cubic-bezier(.37,0,.63,1)', fill: 'both' };
+      const slide = (a, b) => ({ transform: [`translateY(${a}px)`, `translateY(${b}px)`] });
+      const swing = (a, b) => ({ transform: [a, b].map((x) => `rotate3d(1, -1, 0, ${x}deg)`) });
+      // With more room the list may no longer be scrolled as far. It gets there on the way.
+      const slack = late + Math.max(0, scroll - (body.scrollHeight - body.clientHeight));
+      const main = panel.animate(slide(-from, -to), timing);
+      const moves = [
+        main,
+        flip.animate(slide(-from, -to), timing),
+        ...[header, bar, settings].map((box) => box.animate(slide(from, to), timing)),
+        body.animate(slack
+          ? { ...slide(from - slack, to), clipPath: [`inset(${slack}px 0 0)`, 'inset(0)'] }
+          : slide(from, to), timing),
+        shade.animate({ transform: [`scaleY(${seen / tall})`, `scaleY(${height / tall})`] }, timing),
+        back.animate(swing(angle, open ? 180 : 0), timing),
+        front.animate(swing(angle - 180, open ? 0 : -180), timing),
+        ground.animate({ opacity: open ? [angle ? 1 : 0, 1, 1] : [1, 1, 0], offset: [0, 0.3, 1] }, timing),
+      ];
+      const done = () => main.effect.getComputedTiming().progress ?? 1;
+      motion = {
+        angle: () => angle + ((open ? 180 : 0) - angle) * done(),
+        slack: () => slack * (1 - done()),
+        stop: () => moves.forEach((x) => x.cancel()),
+        end() {
+          motion.stop();
+          motion = null;
+          lie();
+          // Back to the song playing now, once the panel has its small size again.
+          if (!open) revealCurrent();
+        },
+      };
+      const { end } = motion;
+      main.onfinish = () => motion?.end === end && end();
+    }
+
+    // Ends the animation at once.
+    const land = () => motion?.end();
+
     // The panel is as large as the cover. While pointed at (or used with the keyboard)
     // it may reach down to the player, as far as its songs need.
-    function fit() {
+    function fit(instant = false) {
       // It keeps its size while it is turned over.
       if (turning || !cover) return;
       pointed &&= panel.matches(':hover') || flip.matches(':hover');
       const open = pointed || !!panel.querySelector(':focus-visible');
-      const closing = panel.classList.contains('open') && !open;
-      panel.classList.toggle('open', open);
-      shade.classList.toggle('open', open);
+      const scroll = body.scrollTop;
+      for (const box of [panel, shade, flip]) box.classList.toggle('open', open);
       const at = cover.getBoundingClientRect();
       const room = open ? Math.max(at.height, viewBottom(pageFrame()) - 16 - at.top) : at.height;
       const content = header.offsetHeight + bar.offsetHeight + body.scrollHeight + settings.scrollHeight + actions.offsetHeight;
-      const height = `${Math.round(Math.max(at.height, Math.min(room, content + 1)))}px`;
-      panel.style.height = height;
-      shade.style.height = height;
-      flip.style.setProperty('--paper', panel.classList.contains('flipped') ? `${at.height}px` : height);
-      // Back to the song playing now, once the panel has its small size again.
-      if (closing) setTimeout(revealCurrent, 250);
+      move(Math.round(Math.max(at.height, Math.min(room, content + 1))), open, scroll, instant);
+      watcher.takeRecords();
     }
 
     function remove() {
       removeStandIn();
+      motion?.stop();
       cover = null;
     }
 
