@@ -10,9 +10,10 @@ const match = {
 };
 
 describe('service links', () => {
-  test('every service is offered by default, in order', async () => {
+  test('every service but Deezer, Discogs and More is on by default, in order', async () => {
     const { serviceLinks, SERVICE_IDS } = await loadContent();
-    assert.deepEqual(serviceLinks(match).map(([id]) => id), SERVICE_IDS);
+    const off = ['Deezer', 'Discogs', 'More…'];
+    assert.deepEqual(serviceLinks(match).map(([id]) => id), SERVICE_IDS.filter((id) => !off.includes(id)));
   });
   test('searches are escaped', async () => {
     const { serviceLinks } = await loadContent();
@@ -21,7 +22,8 @@ describe('service links', () => {
     assert.equal(new URL(links.YouTube).searchParams.get('search_query'), 'AC/DC Who & What?');
   });
   test('only https links from a match are used', async () => {
-    const { serviceLinks } = await loadContent();
+    const { prefs, serviceLinks } = await loadContent();
+    for (const s of prefs.services) s.on = true;
     const ids = serviceLinks({ ...match, appleMusicURL: 'javascript:alert(1)', webURL: 'http://shazam.com' }).map(([id]) => id);
     for (const id of ['Apple Music', 'Shazam', 'More…']) assert.ok(!ids.includes(id), id);
   });
@@ -61,11 +63,17 @@ describe('preferences', () => {
     const ids = serviceLinks(match).map(([id]) => id);
     assert.equal(ids[0], 'Tidal');
     assert.ok(!ids.includes('Spotify'));
+    assert.equal(prefs.services.find((s) => s.id === 'Deezer').on, false);
+  });
+  test('a service that is off by default stays on once the user switched it on', async () => {
+    const storage = fakeStorage({ prefs: { services: [{ id: 'Discogs', on: true }] } });
+    const { prefs } = await loadContent({ storage });
+    assert.deepEqual(prefs.services[0], { id: 'Discogs', on: true });
   });
   test('defaults stay when storage fails', async () => {
     const storage = { ...fakeStorage(), get: () => Promise.reject(new Error('no storage')) };
     const { prefs } = await loadContent({ storage });
-    assert.ok(prefs.services.every((s) => s.on));
+    assert.deepEqual(prefs.services.filter((s) => !s.on).map((s) => s.id), ['Deezer', 'Discogs', 'More…']);
     assert.equal(prefs.flipped, false);
   });
 });
