@@ -569,6 +569,28 @@ describe('a YouTube page', () => {
     assert.equal(waitingFor(), null);
   });
 
+  test('gives up on the audio at once when the scan is stopped', async () => {
+    const window = { addEventListener() {}, removeEventListener() {}, postMessage() {} };
+    const frames = [];
+    const createElement = () => {
+      const frame = { style: {}, dataset: {}, setAttribute() {}, addEventListener() {}, remove: () => (frame.removed = true) };
+      frames.push(frame);
+      return frame;
+    };
+    const document = { cookie: '', querySelector: () => null, querySelectorAll: () => [], createElement, body: { append() {} } };
+    const api = await loadContent({ location: new URL(ORIGIN), window, document, setTimeout: () => 0 });
+    const request = { video: 'abc', from: 0, to: 16, length: 100 };
+    const audio = [api.hiddenPlayer.load(request), api.hiddenPlayer.load(request)];
+    assert.equal(frames.length, 1);
+    api.site.closeAudio();
+    for (const one of audio) await assert.rejects(one, /stopped/);
+    assert.equal(frames[0].removed, true);
+    assert.equal(api.site.waitingFor(), null);
+    // Continue opens it again.
+    api.hiddenPlayer.load(request);
+    assert.equal(frames.length, 2);
+  });
+
   test('has the panel first in the sidebar, or above the other videos in a narrow window', async () => {
     const node = (width, extra) => ({ getBoundingClientRect: () => ({ width }), ...extra });
     const place = async (sidebar, related) => {

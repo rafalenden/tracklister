@@ -462,6 +462,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, wordsOf, saved }) => {
     },
     loadTrack,
     openAudio,
+    closeAudio: () => hiddenPlayer.close('The scan was stopped.'),
     waitingFor: hiddenPlayer.waitingFor,
     hear,
     recordingOf,

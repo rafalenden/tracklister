@@ -1045,6 +1045,7 @@
     const samples = [];
     let saveTimer = null;
     let complete = false;
+    let stopped = false;
     const saveNow = () => {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -1143,7 +1144,6 @@
       let failures = 0;
       let failed = 0;
       let fatal = null;
-      let stopped = false;
       let refreshing = null;
       let generation = 0;
 
@@ -1179,19 +1179,42 @@
         findCovers();
       };
 
-      ui.setActions([{ label: 'Stop', onClick: () => (stopped = true) }]);
+      // What the panel shows of a scan that can be carried on with.
+      const showUnfinished = (entries, note) => {
+        ui.setStatus(`${entries.length} tracks (${note})`);
+        ui.setActions([
+          { label: 'Continue', primary: true, onClick: () => scan(track) },
+          { label: 'Start over', onClick: () => scan(track, { force: true }) },
+          ...(entries.length ? [{ ...copyAction(() => entries), primary: false }] : []),
+        ]);
+      };
+
+      // The scan is over right at the click. What was already asked can take many more
+      // seconds to be answered: that is not waited for, and the answers are dropped, so
+      // that they do not get in the way of the scan that Continue starts.
+      const stop = () => {
+        stopped = true;
+        site.closeAudio?.();
+        saveNow();
+        const entries = buildTracklist(samples);
+        ui.showEntries(entries, onSeek, 'Stopped before anything was recognised.');
+        showUnfinished(entries, 'stopped early');
+        findCovers();
+      };
+      ui.setActions([{ label: 'Stop', onClick: stop }]);
 
       const worker = async () => {
         while (alive() && !fatal && !stopped && cursor < plan.length) {
           const segIdx = plan[cursor++];
           let res;
-          for (let attempt = 0; attempt < 2; attempt++) {
+          for (let attempt = 0; attempt < 2 && !stopped; attempt++) {
             const gen = generation;
             res = await identifySlice(pl, segIdx, pass.tempos && { tempos: true });
-            if (res?.ok || ![401, 403, 410].includes(res?.status)) break;
+            if (res?.ok || stopped || ![401, 403, 410].includes(res?.status)) break;
             // Signed segment URLs expire; fetch a fresh playlist and retry once.
             await refresh(gen).catch(() => {});
           }
+          if (stopped) return;
           const time = pl.segments[segIdx].start;
           if (res?.ok) {
             // Keep the result even if the user has navigated away meanwhile.
@@ -1358,6 +1381,7 @@
           const earliest = Math.max(begin - 10, entry.first - CFG.blend);
           const between = (from, to) => allSegments.filter((i) => pl.segments[i].start >= from && pl.segments[i].start <= to);
           const add = (hits) => {
+            if (!going()) return;
             const known = new Set(entry.samples.filter((s) => s.original || s.under).map((s) => timeKey(s.time)));
             for (const h of hits) {
               if (known.has(timeKey(h.time))) continue;
@@ -1430,7 +1454,9 @@
       if (going() && site.findUploads) await findOriginals();
       if (going()) await findStarts();
 
-      complete = !fatal && !stopped && alive() && failed === 0;
+      // The panel and what is saved may be those of the next scan by now.
+      if (stopped) return;
+      complete = !fatal && alive() && failed === 0;
       await saveNow();
       if (!alive()) return;
 
@@ -1448,23 +1474,13 @@
         return;
       }
       if (!complete) {
-        ui.setStatus(`${entries.length} tracks (${stopped ? 'stopped early' : `${failed} samples failed`})`);
-        ui.setActions([
-          { label: 'Continue', primary: true, onClick: () => scan(track) },
-          {
-            label: 'Copy tracklist',
-            onClick: async (btn) => {
-              await copyText(toText(entries), btn);
-              btn.textContent = 'Copied';
-              setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
-            },
-          },
-        ]);
+        showUnfinished(entries, `${failed} samples failed`);
         return;
       }
       ui.setStatus(`${entries.length} tracks${pl.snipped ? ' · preview only' : ''}`);
       finishedActions(track, entries);
     } catch (err) {
+      if (stopped) return;
       if (samples.length) await saveNow();
       if (!alive()) return;
       ui.showMessage(String(err?.message ?? err), true);

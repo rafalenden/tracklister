@@ -376,7 +376,7 @@ describe('scanning', () => {
     const s = await setup({ identify: async (_msg, n) => (n === 5 ? { ok: false, error: 'blip' } : song()) });
     await s.api.scan(track);
     assert.equal(s.panel.status, '1 tracks (1 samples failed)');
-    assert.deepEqual(s.labels(), ['Continue', 'Copy tracklist']);
+    assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy tracklist']);
     assert.equal(s.storage.data[KEY].complete, false);
     assert.equal(s.storage.data[KEY].samples.length, 39);
   });
@@ -389,19 +389,120 @@ describe('scanning', () => {
     assert.deepEqual(s.labels(), ['Continue', 'Start over']);
   });
 
-  test('Stop ends the scan early and keeps what was found', async () => {
-    let s;
-    s = await setup({
-      identify: async (_msg, n) => {
-        if (n === 6) s.panel.actions.find((a) => a.label === 'Stop').onClick();
-        return song();
-      },
+  describe('Stop', () => {
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    const press = (s, label) => s.panel.actions.find((a) => a.label === label).onClick();
+    // A scan with `answered` samples done, of which all other requests are still open.
+    async function underway(answered, { late = song('B', 'Late') } = {}) {
+      const open = [];
+      let holding = true;
+      const s = await setup({
+        identify: (_msg, n) => (n <= answered || !holding ? song() : new Promise((resolve) => open.push(() => resolve(late)))),
+      });
+      const scanning = s.api.scan(track);
+      await settle();
+      assert.equal(open.length, s.api.CFG.concurrency);
+      const release = () => {
+        holding = false;
+        open.splice(0).forEach((answer) => answer());
+      };
+      return { s, scanning, release };
+    }
+
+    test('ends the scan at the click and keeps what was found', async () => {
+      const { s, scanning, release } = await underway(10);
+      const closed = [];
+      s.api.site.closeAudio = () => closed.push(s.panel.status);
+      press(s, 'Stop');
+      // Without waiting for anything.
+      assert.equal(s.panel.status, '1 tracks (stopped early)');
+      assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy tracklist']);
+      assert.equal(closed.length, 1);
+      await settle();
+      assert.equal(s.storage.data[KEY].complete, false);
+      assert.equal(s.storage.data[KEY].samples.length, 10);
+
+      // What is answered later changes nothing, and nothing more is asked.
+      const { length } = s.sent;
+      release();
+      await scanning;
+      await settle();
+      assert.equal(s.sent.length, length);
+      assert.equal(s.panel.status, '1 tracks (stopped early)');
+      assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A']);
+      assert.equal(s.storage.data[KEY].samples.length, 10);
     });
-    await s.api.scan(track);
-    assert.ok(s.sent.length < 12, `${s.sent.length} requests`);
-    assert.equal(s.panel.status, '1 tracks (stopped early)');
-    assert.equal(s.storage.data[KEY].complete, false);
-    assert.equal(s.storage.data[KEY].samples.length, s.sent.length);
+
+    test('says so when nothing was recognised yet', async () => {
+      const { s, scanning, release } = await underway(0);
+      const notes = [];
+      s.api.ui.showEntries = (entries, _onSeek, note) => notes.push([entries.length, note]);
+      press(s, 'Stop');
+      release();
+      await scanning;
+      assert.equal(s.panel.status, '0 tracks (stopped early)');
+      assert.deepEqual(notes, [[0, 'Stopped before anything was recognised.']]);
+      // There is nothing to copy.
+      assert.deepEqual(s.labels(), ['Continue', 'Start over']);
+    });
+
+    test('does not ask again with fresh addresses', async () => {
+      const { s, scanning, release } = await underway(10, { late: { ok: false, status: 403, error: 'expired' } });
+      press(s, 'Stop');
+      const { length } = s.sent;
+      release();
+      await scanning;
+      assert.equal(s.sent.length, length);
+      assert.equal(s.playlists(), 1);
+    });
+
+    test('can be followed by a scan from the beginning', async () => {
+      const { s, scanning, release } = await underway(10);
+      press(s, 'Stop');
+      const before = s.sent.length;
+      press(s, 'Start over');
+      await settle();
+      assert.deepEqual(s.labels(), ['Stop']);
+      release();
+      await scanning;
+      await settle();
+      assert.equal(s.sent.length - before, 40);
+      assert.equal(s.storage.data[KEY].complete, true);
+      assert.equal(s.storage.data[KEY].samples.length, 40);
+    });
+
+    test('can be pressed again after Continue', async () => {
+      const { s, scanning, release } = await underway(10);
+      press(s, 'Stop');
+      press(s, 'Continue');
+      await settle();
+      press(s, 'Stop');
+      assert.equal(s.panel.status, '1 tracks (stopped early)');
+      release();
+      await scanning;
+      await settle();
+      assert.equal(s.panel.status, '1 tracks (stopped early)');
+      assert.equal(s.storage.data[KEY].samples.length, 10);
+      press(s, 'Continue');
+      await settle();
+      assert.equal(s.storage.data[KEY].complete, true);
+    });
+
+    test('leaves the scan that Continue starts alone', async () => {
+      const { s, scanning, release } = await underway(10);
+      press(s, 'Stop');
+      const before = s.sent.length;
+      press(s, 'Continue');
+      await settle();
+      assert.deepEqual(s.labels(), ['Stop']);
+      release();
+      await scanning;
+      await settle();
+      assert.equal(s.sent.length - before, 30, 'what was dropped is asked again');
+      assert.equal(s.storage.data[KEY].complete, true);
+      assert.equal(s.storage.data[KEY].samples.length, 40);
+      assert.deepEqual(s.labels(), ['Copy tracklist', 'Rescan']);
+    });
   });
 
   test('a page without a client id shows an error', async () => {
