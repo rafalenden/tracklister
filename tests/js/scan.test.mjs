@@ -10,7 +10,12 @@ const track = {
 };
 const KEY = 'tl1:1';
 const PLAYLIST = Array.from({ length: 120 }, (_, i) => `#EXTINF:10,\n${i}.mp3`).join('\n'); // 40 samples
-const song = (artist = 'A', title = 'One') => ({ ok: true, match: { artist, title, matchOffset: 0 } });
+// Where in the set a request is about, in seconds.
+const placeOf = (msg) => Number(msg.segments[0].match(/(\d+)\.mp3$/)[1]) * 10;
+// The answer for a song that began `from` seconds into the set and plays on, or for one
+// that is always named at the same place, as wrong guesses are.
+const song = (artist = 'A', title = 'One', from = 0) => ({ ok: true, match: { artist, title }, from });
+const guess = (artist, title) => ({ ok: true, match: { artist, title, matchOffset: 0 } });
 
 // Loads the script with its panel replaced by a recorder and scans `track`.
 async function setup({ identify = async () => song(), stored = {}, uploads = [], set = track, covers = async () => [] } = {}) {
@@ -21,7 +26,8 @@ async function setup({ identify = async () => song(), stored = {}, uploads = [],
     storage,
     sendMessage: async (msg) => {
       sent.push(msg);
-      return identify(msg, sent.length);
+      const { from, ...answer } = await identify(msg, sent.length);
+      return from === undefined ? answer : { ...answer, match: { ...answer.match, matchOffset: placeOf(msg) - from } };
     },
     fetch: async (url) => {
       if (String(url).startsWith('https://itunes.')) return response({ results: await covers(url) });
@@ -66,7 +72,7 @@ describe('scanning', () => {
   });
 
   test('a saved scan is shown without identifying anything', async () => {
-    const samples = [{ time: 10, match: song().match, bpm: 124 }];
+    const samples = [10, 40].map((time) => ({ time, match: { ...song().match, matchOffset: time }, bpm: 124 }));
     const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 0);
@@ -114,11 +120,14 @@ describe('scanning', () => {
     });
 
     test('is approximate when the speed is not known', async () => {
-      const samples = [{ time: 10, match: song().match, rate: 0.965, bpm: 130 }];
+      const samples = [
+        ...[10, 40].map((time) => ({ time, match: { ...song().match, matchOffset: time }, bpm: 124 })),
+        { time: 100, match: guess('B', 'Two').match, rate: 0.965, bpm: 130 },
+      ];
       const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples } } });
       await s.api.scan(track);
-      assert.equal(s.panel.entries[0].tempo.exact, false);
-      assert.equal(Math.round(s.panel.entries[0].tempo.own), 125);
+      assert.equal(s.panel.entries[1].tempo.exact, false);
+      assert.equal(Math.round(s.panel.entries[1].tempo.own), 125);
     });
 
     test('is added to a scan saved without it, from a few samples', async () => {
@@ -191,7 +200,7 @@ describe('scanning', () => {
 
   test('a song only ever named at one tempo is left out', async () => {
     const s = await setup({
-      identify: async (msg, n) => (msg.tempos ? { ...song('B', 'Two'), weak: true } : n <= 3 ? song() : { ok: true }),
+      identify: async (msg, n) => (msg.tempos ? { ...guess('B', 'Two'), weak: true } : n <= 3 ? song() : { ok: true }),
     });
     await s.api.scan(track);
     assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A']);
@@ -207,9 +216,20 @@ describe('scanning', () => {
     assert.equal(s.storage.data[KEY].complete, true);
   });
 
+  test('a set of which Shazam knows nothing has no songs, whatever it guesses', async () => {
+    // Another song for every piece, apart from one that comes up three times.
+    const s = await setup({ identify: async (msg) => ([400, 700, 1000].includes(placeOf(msg)) ? guess('X', 'Wrong') : guess('Y', `${placeOf(msg)}`)) });
+    let most = 0;
+    s.api.ui.showEntries = (entries) => (most = Math.max(most, (s.panel.entries = entries).length));
+    await s.api.scan(track);
+    assert.equal(most, 0, 'not while it is scanned either');
+    assert.equal(s.panel.status, '0 tracks');
+    assert.equal(s.storage.data[KEY].complete, true);
+  });
+
   test('a doubtful song is checked right before and after, then dropped', async () => {
     const at = (msg) => Number(msg.segments[0].match(/(\d+)\.mp3$/)[1]) * 10;
-    const s = await setup({ identify: async (msg) => (at(msg) === 400 ? song('X', 'Wrong') : at(msg) < 400 ? song() : song('B', 'Two')) });
+    const s = await setup({ identify: async (msg) => (at(msg) === 400 ? guess('X', 'Wrong') : at(msg) < 400 ? song() : song('B', 'Two', 410)) });
     await s.api.scan(track);
     assert.equal(s.sent.length, 42);
     assert.deepEqual(s.sent.slice(40).map(at).sort(), [390, 410]);
@@ -226,7 +246,7 @@ describe('scanning', () => {
       { ...track, media, id: 2, duration: 200e3, title: 'Something else', user: { username: 'B' } },
       { ...track, media, id: 3, duration: 200e3, title: 'B - Two (Original)', user: { username: 'label' }, permalink_url: 'https://soundcloud.com/label/two' },
     ];
-    const shazam = (msg) => (at(msg) < 500 ? song('A', 'One') : at(msg) < 700 ? { ok: true } : song('C', 'Three'));
+    const shazam = (msg) => (at(msg) < 500 ? song('A', 'One') : at(msg) < 700 ? { ok: true } : song('C', 'Three', 700));
 
     test('are compared with their upload, between their neighbours', async () => {
       const inSet = (t) => t >= 500 && t < 700;
@@ -267,6 +287,39 @@ describe('scanning', () => {
       });
       await s.api.scan(set);
       assert.deepEqual(s.panel.entries.map((e) => e.match.artist), ['A', 'C']);
+    });
+
+    describe('of a set in which Shazam mostly guesses', () => {
+      // B is named three times, always at the same place in it, among many other songs.
+      const guessing = (msg) => ([520, 550, 580].includes(at(msg)) ? guess('B', 'Two') : guess('Y', `${at(msg)}`));
+      const scanned = async (more) => {
+        const s = await setup({
+          set, ...more,
+          identify: async (msg) => {
+            if (!msg.reference) return guessing(msg);
+            return { ok: true, ...(at(msg) >= 500 && at(msg) < 700 && { match: { matchOffset: at(msg) - 500 }, rate: 1 }) };
+          },
+        });
+        await s.api.scan(set);
+        assert.equal(s.storage.data[KEY].complete, true);
+        return s;
+      };
+
+      test('are compared although Shazam named them', async () => {
+        const s = await scanned({ uploads });
+        assert.ok(s.sent.some((m) => m.reference));
+        assert.deepEqual(s.panel.entries.map((e) => [e.match.artist, e.start]), [['B', 500]]);
+        assert.equal(s.panel.entries[0].match.soundcloudURL, 'https://soundcloud.com/label/two');
+      });
+      test('are listed when Shazam named them and there is no upload', async () => {
+        const s = await scanned({ uploads: [] });
+        assert.deepEqual(s.panel.entries.map((e) => [e.match.artist, e.sure]), [['B', true]]);
+        // Also from what was saved.
+        const again = await setup({ set, stored: s.storage.data });
+        await again.api.scan(set);
+        assert.equal(again.sent.length, 0);
+        assert.deepEqual(again.panel.entries.map((e) => e.match.artist), ['B']);
+      });
     });
 
     test('that cannot be compared do not spoil the scan', async () => {
@@ -351,7 +404,8 @@ describe('scanning', () => {
 
   test('gaps already checked are not checked again', async () => {
     const samples = Array.from({ length: 40 }, (_, i) => ({ time: 10 + 30 * i, match: null, tempos: i < 35 }));
-    const s = await setup({ stored: { [KEY]: { v: 5, complete: false, samples } } });
+    // The last five are of one song, from its beginning.
+    const s = await setup({ identify: async () => song('A', 'One', 1060), stored: { [KEY]: { v: 5, complete: false, samples } } });
     await s.api.scan(track);
     assert.equal(s.sent.length, 5);
   });
@@ -393,7 +447,7 @@ describe('scanning', () => {
     const settle = () => new Promise((r) => setTimeout(r, 20));
     const press = (s, label) => s.panel.actions.find((a) => a.label === label).onClick();
     // A scan with `answered` samples done, of which all other requests are still open.
-    async function underway(answered, { late = song('B', 'Late') } = {}) {
+    async function underway(answered, { late = guess('B', 'Late') } = {}) {
       const open = [];
       let holding = true;
       const s = await setup({

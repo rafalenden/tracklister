@@ -15,6 +15,7 @@
     concurrency: 6, // slices identified at once
     blend: 150, // seconds a song may play underneath another before Shazam names it
     lead: 40, // a song heard within this many seconds of its beginning was played from there
+    guesses: 8, // a set with more doubtful songs than this for every sure one is music Shazam does not know
     cachePrefix: 'tl1:',
     waitCheck: 500, // ms between looks at what the audio is waiting for
     liveKeep: 12 * 3600, // seconds that the songs of a live stream are remembered
@@ -178,7 +179,8 @@
     return { own: tempo, played: measured * (tempo / (measured / speed)), exact: speeds.length > 0 };
   }
 
-  function buildTracklist(samples) {
+  // The samples of each song, also of those that are only guesses.
+  function groupSamples(samples) {
     const sorted = samples.filter((s) => s.match).sort((a, b) => a.time - b.time);
     const sameSong = new Map();
     for (const s of sorted) {
@@ -210,7 +212,8 @@
       }
     }
     for (const e of entries) {
-      e.sure = e.hits > 2 || e.samples.some((a, i) => e.samples.some((b, k) => k > i && inStep(a, b)));
+      e.playsOn = e.samples.some((a, i) => e.samples.some((b, k) => k > i && inStep(a, b)));
+      e.sure = e.playsOn || e.hits > 2;
       e.tempo = tempoOf(e.samples);
       // Shazam's own match has more links than one made from an upload.
       const named = e.samples.find((s) => !s.original)?.match;
@@ -220,6 +223,11 @@
       const artworkURL = e.match.artworkURL ?? e.samples.find((s) => s.match.artworkURL)?.match.artworkURL;
       if (artworkURL) e.match = { ...e.match, artworkURL };
     }
+    return entries;
+  }
+
+  function buildTracklist(samples) {
+    const entries = groupSamples(samples);
     const kept = entries.filter(
       (e) =>
         e.sure ||
@@ -246,6 +254,19 @@
       e.start = Math.min(e.first, Math.max(0, start));
     }
     return kept.sort((a, b) => a.start - b.start || a.first - b.first);
+  }
+
+  // The songs to show. Shazam names some song or other for many pieces of music that it
+  // does not know, such as what a live act plays, each time another one. A few of those
+  // come up again by chance, and look sure. So where there are far more guesses than
+  // sure songs, only one that plays on is believed, as that does not happen by chance,
+  // or one that the description names as well. (A live act that Shazam does know has few
+  // guesses, but its loops do not play on.)
+  function songsHeard(samples) {
+    const entries = groupSamples(samples);
+    const sure = entries.filter((e) => e.sure).length;
+    if (entries.length - sure <= sure * CFG.guesses) return buildTracklist(samples);
+    return buildTracklist(entries.filter((e) => e.playsOn || e.samples.some((s) => s.listed)).flatMap((e) => e.samples));
   }
 
   // ------------------------------------------------- tracklist in the text
@@ -1032,7 +1053,7 @@
       finding = true;
       try {
         while (alive()) {
-          const entry = buildTracklist(samples).find((e) => !e.match.artworkURL && !asked.has(e.key));
+          const entry = songsHeard(samples).find((e) => !e.match.artworkURL && !asked.has(e.key));
           if (!entry) break;
           asked.add(entry.key);
           const artworkURL = await findCover(entry.match);
@@ -1078,14 +1099,14 @@
     };
     const timeKey = (t) => Math.round(t * 10);
 
-    const findCovers = coverFinder(samples, alive, () => ui.showEntries(buildTracklist(samples), onSeek, ''), () => saveNow());
+    const findCovers = coverFinder(samples, alive, () => ui.showEntries(songsHeard(samples), onSeek, ''), () => saveNow());
 
     // Measures the tempo of songs from scans saved before that was done. A few
     // samples of each are enough. This is a bonus: it says nothing when it
     // fails, and the next visit tries again.
     const PER_SONG = 5;
     const unmeasured = () =>
-      buildTracklist(samples).flatMap((e) => {
+      songsHeard(samples).flatMap((e) => {
         const own = e.samples.filter((s) => !s.under);
         const todo = own.filter((s) => s.bpm === undefined);
         return todo.slice(0, Math.max(0, PER_SONG - (own.length - todo.length)));
@@ -1104,7 +1125,7 @@
           if (!res?.ok) return;
           sample.bpm = res.bpm ?? null;
           saveSoon();
-          if (alive()) ui.showEntries(buildTracklist(samples), onSeek, '');
+          if (alive()) ui.showEntries(songsHeard(samples), onSeek, '');
         }
       };
       await Promise.all(Array.from({ length: CFG.concurrency }, measure));
@@ -1130,7 +1151,7 @@
             }
           } else if (cached.v >= 5 && cached.complete) {
             complete = true;
-            const entries = buildTracklist(samples);
+            const entries = songsHeard(samples);
             ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
             ui.setStatus(`${entries.length} tracks (saved)`);
             finishedActions(track, entries);
@@ -1143,7 +1164,7 @@
 
       ui.setActions([]);
       if (samples.length) {
-        ui.showEntries(buildTracklist(samples), onSeek, 'Resuming…');
+        ui.showEntries(songsHeard(samples), onSeek, 'Resuming…');
         ui.setStatus('resuming…', { busy: true });
       } else {
         ui.showMessage('Locating the audio stream…');
@@ -1193,7 +1214,7 @@
         });
       };
       const render = () => {
-        const entries = buildTracklist(samples);
+        const entries = songsHeard(samples);
         ui.showEntries(entries, onSeek, `Listening… nothing recognised yet.${site.listeningNote ?? ''}`);
         showStatus(entries.length);
         findCovers();
@@ -1216,7 +1237,7 @@
         stopped = true;
         site.closeAudio?.();
         saveNow();
-        const entries = buildTracklist(samples);
+        const entries = songsHeard(samples);
         ui.showEntries(entries, onSeek, 'Stopped before anything was recognised.');
         showUnfinished(entries, 'stopped early');
         findCovers();
@@ -1277,7 +1298,7 @@
         render();
         // No sample comes back while the audio is waited for, so that is looked at apart.
         const watch = setInterval(() => {
-          if (going() && (site.waitingFor?.() ?? null) !== waitingFor) showStatus(buildTracklist(samples).length);
+          if (going() && (site.waitingFor?.() ?? null) !== waitingFor) showStatus(songsHeard(samples).length);
         }, CFG.waitCheck);
         try {
           await Promise.all(Array.from({ length: CFG.concurrency }, worker));
@@ -1302,7 +1323,7 @@
         const listed = listedSongs(track.description);
         for (const [n, song] of listed.entries()) {
           if (!going()) return;
-          const entries = buildTracklist(samples);
+          const entries = songsHeard(samples);
           const entryOf = (x) => entries.find((e) => isListedAs(x, e.match));
           if (entryOf(song)) continue;
           ui.setStatus(`finding missing songs ${n + 1}/${listed.length}`, { busy: true, progress: 1 });
@@ -1314,6 +1335,7 @@
             const x = pl.segments[i];
             return x.start >= from && x.start <= to && x.start + CFG.window / 2 < pl.duration;
           });
+          let found = false;
           const candidates = await site.findUploads(song, track.id).catch(() => []);
           for (const upload of candidates) {
             const match = {
@@ -1327,8 +1349,12 @@
             if (!hits.length) continue;
             samples.push(...hits);
             saveSoon();
+            found = true;
             break;
           }
+          if (found) continue;
+          // What Shazam named among many guesses is none if the description has it too.
+          for (const s of buildTracklist(samples).find((e) => isListedAs(song, e.match))?.samples ?? []) s.listed = true;
         }
       };
 
@@ -1389,11 +1415,11 @@
       // or, if there is none, by asking Shazam with the louder song held back.
       // This is a bonus too.
       const findStarts = async () => {
-        const late = buildTracklist(samples).filter((e) => e.sure && e.first - courseOf(e.samples).begin > CFG.lead);
+        const late = songsHeard(samples).filter((e) => e.sure && e.first - courseOf(e.samples).begin > CFG.lead);
         let n = 0;
         const showCount = () => ui.setStatus(`validating timestamps ${n}/${late.length}`, { busy: true, progress: 1 });
         const findStart = async ({ key }) => {
-          const entry = buildTracklist(samples).find((e) => e.key === key);
+          const entry = songsHeard(samples).find((e) => e.key === key);
           if (!entry?.sure) return;
           const { begin, speed } = courseOf(entry.samples);
           if (entry.first - begin <= CFG.lead) return;
@@ -1409,7 +1435,7 @@
               samples.push({ ...h, under: true });
             }
             saveSoon();
-            ui.showEntries(buildTracklist(samples), onSeek, '');
+            ui.showEntries(songsHeard(samples), onSeek, '');
           };
 
           const title = (entry.match.title ?? '').replace(/\s*[([](feat|ft|with|radio edit|original|.*remaster)[^)\]]*[)\]]/gi, '');
@@ -1480,7 +1506,7 @@
       await saveNow();
       if (!alive()) return;
 
-      const entries = buildTracklist(samples);
+      const entries = songsHeard(samples);
       ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
       findCovers();
       if (complete) findTempos().catch(() => {});
@@ -1522,7 +1548,7 @@
     const cacheKey = CFG.cachePrefix + track.id;
     const samples = [];
     const save = () => ext.storage.local.set({ [cacheKey]: { v: 5, at: Date.now(), live: true, samples } }).catch(() => {});
-    const entries = () => buildTracklist(samples);
+    const entries = () => songsHeard(samples);
     // The song is the one playing if it was in the last piece that was heard.
     const mark = () => (nowPlaying = samples.at(-1)?.match ? samples.at(-1).time : null);
     const show = (note = '') => {

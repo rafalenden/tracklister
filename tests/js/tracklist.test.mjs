@@ -75,6 +75,43 @@ describe('half or double the tempo', () => {
   });
 });
 
+describe('the songs to show', () => {
+  const heard = (list) => list.map(([time, artist, title, matchOffset]) => ({ time, match: { artist, title, matchOffset } }));
+  const titles = (list) => api.songsHeard(heard(list)).map((e) => e.match.title);
+  // Songs that were named once each.
+  const guesses = (count) => Array.from({ length: count }, (_, i) => [90 + 100 * i, `Artist ${i}`, `Guess ${i}`, (i * 71) % 300]);
+  // What came up more than twice in a live set of an artist that Shazam knows nothing by,
+  // next to some 50 guesses: https://soundcloud.com/platform/stef
+  const BY_CHANCE = [
+    [2420, 'Mtizozo', 'Rural Soul', 214], [2430, 'Mtizozo', 'Rural Soul', 165], [2460, 'Mtizozo', 'Rural Soul', 220], [2470, 'Mtizozo', 'Rural Soul', 249],
+    [2559, 'Kicks Like a Mule', 'The Bouncer', 354], [2640, 'Kicks Like a Mule', 'The Bouncer', 348], [2820, 'Kicks Like a Mule', 'The Bouncer', 355],
+    [4740, 'Stooki Sound', 'Let Go', 10], [4980, 'Stooki Sound', 'Let Go', 14], [5010, 'Stooki Sound', 'Let Go', 11],
+  ];
+  // Loops of songs in a live set of the same artist, which had two or three guesses for
+  // each: https://soundcloud.com/intercell/stef-mendesidis-live-at-intercell-x-bcco-ade
+  const LOOPS = [
+    [660, 'Stef Mendesidis', 'Cyberfox', 37], [690, 'Stef Mendesidis', 'Cyberfox', 17], [720, 'Stef Mendesidis', 'Cyberfox', 18], [780, 'Stef Mendesidis', 'Cyberfox', 95],
+    [2880, 'Stef Mendesidis', 'Kinio', 162], [2910, 'Stef Mendesidis', 'Kinio', 45], [2970, 'Stef Mendesidis', 'Kinio', 105], [3030, 'Stef Mendesidis', 'Kinio', 49],
+  ];
+
+  test('are none where Shazam only guesses', () => {
+    assert.deepEqual(titles([...guesses(50), ...BY_CHANCE]), []);
+    assert.deepEqual(titles(guesses(1)), []);
+    assert.deepEqual(titles([]), []);
+  });
+  test('are only those that play on where it mostly guesses', () => {
+    const list = api.songsHeard(heard([...guesses(50), ...BY_CHANCE, [3400, 'A', 'One', 90], [3430, 'A', 'One', 120]]));
+    assert.deepEqual(list.map((e) => [e.match.title, e.sure]), [['One', true]]);
+    // A guess from before it says nothing about when it was started.
+    assert.equal(list[0].start, 3310);
+  });
+  test('are also the loops of a live act that it knows', () => {
+    const list = api.songsHeard(heard([...guesses(5), ...LOOPS]));
+    assert.deepEqual(list.filter((e) => e.sure).map((e) => e.match.title), ['Cyberfox', 'Kinio']);
+    assert.equal(list.length, 7, 'and the guesses, which are still to be checked');
+  });
+});
+
 test('uncertain songs are copied unless the setting leaves them out', async () => {
   const { prefs, toText } = await loadContent();
   const entries = [
