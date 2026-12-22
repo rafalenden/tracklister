@@ -738,9 +738,6 @@
       const setTempo = (tempo) => {
         const label = tempo ? `${Math.round(tempo.own)} BPM` : '';
         if (bpm.textContent !== label) bpm.textContent = label;
-        const exactly = tempo && `${tempo.exact ? '' : 'About '}${tempo.own.toFixed(1)} BPM, played here at ${tempo.played.toFixed(1)}`;
-        // In full, also what is cut off after two lines or behind the services.
-        song.title = [e.match.title, e.match.artist, exactly].filter(Boolean).join('\n');
       };
       // A note stands in for the cover until it has loaded, or for good when
       // there is none. (Safari outlines an image that has nothing to show.)
