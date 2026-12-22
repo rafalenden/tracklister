@@ -516,7 +516,21 @@
     .svc .grip { display: flex; padding: 5px 6px; cursor: grab; touch-action: none; }
     .svc .grip svg { fill: #6f6f6f; }
     .svc .grip:hover svg, .svc.dragging .grip svg { fill: var(--mark-hover); }
-    .svc input { accent-color: var(--mark); margin: 0; }
+    /* A box of our own, since the browser's is light whether it is ticked or not:
+       an empty outline when off, filled with a tick on it when on. */
+    .svc input {
+      appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none;
+      display: grid; place-content: center; width: 14px; height: 14px; margin: 0;
+      border: 1.5px solid #8a8a8a; border-radius: 4px; background: none; cursor: pointer;
+    }
+    .svc input:hover { border-color: var(--mark-hover); }
+    .svc input:checked { border-color: var(--mark); background: var(--mark); }
+    .svc input:checked:hover { border-color: var(--mark-hover); background: var(--mark-hover); }
+    .svc input:checked::after {
+      content: ""; width: 3px; height: 7px; margin-top: -2px;
+      border: solid var(--mark-ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
+    }
+    .svc input:focus-visible { outline: 2px solid var(--mark-hover); outline-offset: 2px; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
     .actions:empty { display: none; }
