@@ -14,7 +14,7 @@ final class TempoSearchTests: XCTestCase {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<12 {
                 group.addTask {
-                    await gate.run {
+                    try? await gate.run {
                         await counter.enter()
                         try? await Task.sleep(nanoseconds: 10_000_000)
                         await counter.leave()
@@ -23,6 +23,25 @@ final class TempoSearchTests: XCTestCase {
             }
         }
         return await counter.most
+    }
+
+    func testCancelledWaiterLeavesGateBeforeRunningRequestFinishes() async throws {
+        let gate = ShazamGate(limit: 1)
+        try await gate.run {
+            let waiting = Task {
+                try await gate.run { XCTFail("Cancelled work started") }
+            }
+            while await gate.pendingCount == 0 { await Task.yield() }
+            waiting.cancel()
+            do {
+                try await waiting.value
+                XCTFail("Expected cancellation")
+            } catch is CancellationError {}
+            let pending = await gate.pendingCount
+            XCTAssertEqual(pending, 0)
+        }
+        let result = try await gate.run { 42 }
+        XCTAssertEqual(result, 42)
     }
 
     func testGateLimitsRequestsAndSlowsDown() async {

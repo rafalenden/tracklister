@@ -43,13 +43,14 @@ nonisolated enum Shazam {
     /// Shazam's servers answer HTTP 401 to some requests even for a correctly
     /// configured app, so a 401 is retried before it is believed.
     static func song(in samples: [Float]) async throws -> SHMatchedMediaItem? {
+        try Task.checkCancellation()
         let signature = try signature(of: samples)
         var attempt = 0
         while true {
             attempt += 1
             // Only the request itself has a place in the gate. Requests that were refused
             // together would otherwise be repeated together, and refused again.
-            switch await ShazamGate.shared.run({ await SHSession().result(from: signature) }) {
+            switch try await ShazamGate.shared.run({ await SHSession().result(from: signature) }) {
             case .match(let match):
                 return match.mediaItems.first
             case .noMatch:
@@ -91,24 +92,37 @@ actor ShazamGate {
 
     private var limit: Int
     private var running = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+    var pendingCount: Int { waiters.count }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
 
     init(limit: Int = 6) { self.limit = limit }
 
-    func run<T>(_ operation: @Sendable () async throws -> T) async rethrows -> T {
+    func run<T>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
         if running < limit {
             running += 1
         } else {
-            // Whoever finishes hands its place over, so `running` stays as it is.
-            await withCheckedContinuation { waiters.append($0) }
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { waiters.append((id, $0)) }
+            } onCancel: {
+                Task { await self.cancel(id) }
+            }
         }
         defer {
             running -= 1
             while running < limit, !waiters.isEmpty {
                 running += 1
-                waiters.removeFirst().resume()
+                waiters.removeFirst().continuation.resume()
             }
         }
+        // Cancellation can race with receiving a place. Release it via defer.
+        try Task.checkCancellation()
         return try await operation()
     }
 
