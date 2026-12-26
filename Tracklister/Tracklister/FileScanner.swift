@@ -292,7 +292,7 @@ nonisolated enum FileScanner {
             entries[index].track.sure = own.count > 2 || own.contains { a in own.contains { inStep(a, $0) } }
             entries[index].track.tempo = tempo(of: own)
         }
-        let kept = entries.filter { entry in
+        var kept = entries.filter { entry in
             if entry.track.sure { return true }
             // Doubtful, and the samples next to it did not back it up.
             if entry.samples.allSatisfy({ $0.checked || $0.extra }) { return false }
@@ -302,6 +302,23 @@ nonisolated enum FileScanner {
                 $0.track.id != entry.track.id && $0.track.hits > 1
                     && $0.track.first < entry.track.first && $0.track.last > entry.track.last
             }
+        }
+        // Removing stray guesses can leave adjacent pieces of the same song.
+        // Match the extension's blend window, including when a DJ jumped back.
+        for i in kept.indices.dropFirst().reversed() {
+            let next = kept[i]
+            guard kept[i - 1].key == next.key, next.track.first - kept[i - 1].track.last <= blend else { continue }
+            var merged = kept[i - 1]
+            merged.samples = (merged.samples + next.samples).sorted { $0.time < $1.time }
+            merged.track.first = min(merged.track.first, next.track.first)
+            merged.track.last = max(merged.track.last, next.track.last)
+            merged.track.hits = merged.samples.count
+            merged.track.sure = merged.track.sure || next.track.sure || merged.track.hits > 2
+            merged.track.artworkURL = merged.track.artworkURL ?? next.track.artworkURL
+            merged.track.appleMusicURL = merged.track.appleMusicURL ?? next.track.appleMusicURL
+            merged.track.tempo = tempo(of: merged.samples)
+            kept[i - 1] = merged
+            kept.remove(at: i)
         }
         // Shazam names the louder song, so one that is mixed in is caught late
         // and its start has to be back-dated. Only songs in the list count as

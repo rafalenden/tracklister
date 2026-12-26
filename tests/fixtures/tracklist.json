@@ -10,6 +10,19 @@
   ],
   "tracklists": [
     {
+      "name": "a song split by rejected guesses is listed once within the blend window",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 10 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 40 },
+        { "time": 70, "artist": "X", "title": "Guess1", "matchOffset": 0, "checked": true },
+        { "time": 100, "artist": "X", "title": "Guess2", "matchOffset": 0, "checked": true },
+        { "time": 130, "artist": "X", "title": "Guess3", "matchOffset": 0, "checked": true },
+        { "time": 160, "artist": "A", "title": "One", "matchOffset": 10 },
+        { "time": 190, "artist": "A", "title": "One", "matchOffset": 40 }
+      ],
+      "expected": [{ "artist": "A", "title": "One", "start": 0, "first": 10, "last": 190, "hits": 4, "sure": true }]
+    },
+    {
       "name": "no samples give an empty tracklist",
       "samples": [],
       "expected": []
