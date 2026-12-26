@@ -493,6 +493,29 @@ describe('scanning', () => {
     assert.deepEqual(s.panel.message, { text: 'Tracklister was updated. Reload this page to go on.', isError: true });
   });
 
+  test('so does one that is being scanned during the update', { timeout: 2000 }, async () => {
+    // Chrome drops what it was asked and never answers what comes right after that. A few
+    // milliseconds later it refuses everything at once.
+    const drop = async () => {
+      throw new Error('A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received');
+    };
+    const ignore = () => new Promise(() => {});
+    const refuse = () => {
+      throw new Error('Extension context invalidated.');
+    };
+    for (const [first, next] of [[drop, ignore], [refuse, refuse]]) {
+      const s = await setup({
+        identify: async (_msg, count) => {
+          if (count < 10) return song();
+          s.storage.set = next;
+          return count === 10 ? first() : next();
+        },
+      });
+      await s.api.scan(track);
+      assert.deepEqual([s.panel.status, s.labels()], ['1 tracks · interrupted: Tracklister was updated. Reload this page to go on.', ['Continue', 'Start over']]);
+    }
+  });
+
   test('a missing native app ends the scan with its error', async () => {
     const s = await setup({ identify: async () => Promise.reject(new Error('no native app')) });
     await s.api.scan(track);

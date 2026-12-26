@@ -408,7 +408,16 @@
       // Keep the defaults.
     }
   }
-  const savePrefs = () => ext.storage.local.set({ prefs }).catch(() => {});
+  // Nothing waits for this. In a page that is open while the extension is updated, Chrome
+  // never answers at that moment, and throws at once from then on.
+  const store = async (items) => {
+    try {
+      await ext.storage.local.set(items);
+    } catch {
+      // The next visit does without it.
+    }
+  };
+  const savePrefs = () => store({ prefs });
 
   // "Artist - Title" on one line.
   const songName = (match) => [match.artist, match.title].filter(Boolean).join(' - ').replace(/\s+/g, ' ').trim();
@@ -1028,14 +1037,20 @@
 
   // What an error says to the user. In Chrome, a page that was open while the extension was
   // updated keeps the old script, which cannot reach the rest of the extension any more.
-  const wordsFor = (err) =>
-    /context invalidated/i.test(err?.message) ? 'Tracklister was updated. Reload this page to go on.' : String(err?.message ?? err);
+  const isCutOff = (err) => /context invalidated|message channel closed/i.test(err?.message);
+  const wordsFor = (err) => (isCutOff(err) ? 'Tracklister was updated. Reload this page to go on.' : String(err?.message ?? err));
 
+  // At an update, Chrome refuses what was asked, but never answers what is asked in the next
+  // few milliseconds. So the first refusal is the answer to every request.
+  let refuse;
+  const refused = new Promise((resolve) => (refuse = resolve));
   const askApp = async (msg) => {
     try {
-      return await ext.runtime.sendMessage(msg);
+      return await Promise.race([ext.runtime.sendMessage(msg), refused]);
     } catch (err) {
-      return { ok: false, native: false, error: wordsFor(err) };
+      const answer = { ok: false, native: false, error: wordsFor(err) };
+      if (isCutOff(err)) refuse(answer);
+      return answer;
     }
   };
   const nativeIdentify = (payload) => askApp({ type: 'identify', ...payload });
@@ -1098,7 +1113,7 @@
             if (s.match && keyOf(s.match) === entry.key) s.match.artworkURL ??= artworkURL;
           }
           show();
-          await save();
+          save();
         }
       } catch {
         // No answer: the next visit tries again.
@@ -1125,9 +1140,7 @@
     const saveNow = () => {
       clearTimeout(saveTimer);
       saveTimer = null;
-      return ext.storage.local
-        .set({ [cacheKey]: { v: 5, at: Date.now(), complete, samples } })
-        .catch(() => {});
+      store({ [cacheKey]: { v: 5, at: Date.now(), complete, samples } });
     };
     const saveSoon = () => {
       saveTimer ??= setTimeout(saveNow, 1500);
@@ -1568,7 +1581,7 @@
       // The panel and what is saved may be those of the next scan by now.
       if (stopped) return;
       complete = !fatal && alive() && failed === 0;
-      await saveNow();
+      saveNow();
       if (!alive()) return;
 
       const entries = songsHeard(samples);
@@ -1587,7 +1600,7 @@
       finishedActions(track, entries);
     } catch (err) {
       if (stopped) return;
-      if (samples.length) await saveNow();
+      if (samples.length) saveNow();
       if (!alive()) return;
       ui.showMessage(wordsFor(err), true);
       ui.setStatus('failed');
@@ -1607,7 +1620,7 @@
     const alive = () => id === runId;
     const cacheKey = CFG.cachePrefix + track.id;
     const samples = [];
-    const save = () => ext.storage.local.set({ [cacheKey]: { v: 5, at: Date.now(), live: true, samples } }).catch(() => {});
+    const save = () => store({ [cacheKey]: { v: 5, at: Date.now(), live: true, samples } });
     const entries = () => songsHeard(samples);
     // The song is the one playing if it was in the last piece that was heard.
     const mark = () => (nowPlaying = samples.at(-1)?.match ? samples.at(-1).time : null);
@@ -1654,7 +1667,7 @@
           if (res.weak) sample.weak = true;
           if (res.match) sample.bpm = res.bpm ?? null;
           samples.push(sample);
-          await save();
+          save();
         } else {
           failures += 1;
           if (res?.native === false || failures >= 4) throw new Error(res?.error || 'The native app did not answer.');
