@@ -4,7 +4,7 @@
 //
 //  Detects the tracklist of a local audio file: short slices spread across the
 //  file are decoded and matched against the Shazam catalogue, the same way the
-//  Safari extension does for SoundCloud streams.
+//  browser extensions do for SoundCloud and YouTube.
 //
 
 import AVFoundation
@@ -71,13 +71,6 @@ nonisolated struct SongTempo: Equatable, Sendable {
     var detail: String { String(format: "%.1f BPM, played here at %.1f", own, played) }
 }
 
-nonisolated struct ScanError: LocalizedError {
-    var message: String
-    /// True when trying further samples cannot succeed either.
-    var fatal = false
-    var errorDescription: String? { message }
-}
-
 nonisolated enum FileScanner {
 
     static let step = 30.0
@@ -86,7 +79,6 @@ nonisolated enum FileScanner {
     static let lead = 40.0
     /// Seconds a song may play underneath another before Shazam names it.
     static let blend = 150.0
-    private static let sampleRate = 44_100.0
 
     /// Length of the file's audio in seconds.
     @concurrent
@@ -118,7 +110,7 @@ nonisolated enum FileScanner {
     static func identify(url: URL, at time: Double) async throws -> SampleMatch? {
         let samples = try await decode(url: url, at: time, duration: window)
         var match = try await shazam(samples, time: time)
-        if match != nil { match?.bpm = BeatTempo.measure(samples, sampleRate: sampleRate) }
+        if match != nil { match?.bpm = BeatTempo.measure(samples, sampleRate: AudioReading.sampleRate) }
         return match
     }
 
@@ -130,62 +122,26 @@ nonisolated enum FileScanner {
         let found = try await TempoSearch.search(key: \.songKey) { rate in
             try Task.checkCancellation()
             return try await shazam(
-                TempoSearch.stretch(samples, rate: rate, sampleRate: sampleRate, seconds: window), time: time)
+                TempoSearch.stretch(samples, rate: rate, sampleRate: AudioReading.sampleRate, seconds: window), time: time)
         }
         guard let found else { return nil }
         var match = found.match
         match.weak = !found.confirmed
         match.rate = found.rate
-        match.bpm = BeatTempo.measure(samples, sampleRate: sampleRate)
+        match.bpm = BeatTempo.measure(samples, sampleRate: AudioReading.sampleRate)
         return match
     }
 
     private static func shazam(_ samples: [Float], time: Double) async throws -> SampleMatch? {
-        guard let buffer = TempoSearch.buffer(samples, sampleRate: sampleRate) else {
-            throw ScanError(message: "Not enough audio could be decoded at \(Int(time))s.")
-        }
-        let generator = SHSignatureGenerator()
-        try generator.append(buffer, at: nil)
-        let signature = generator.signature()
-
-        // Shazam answers HTTP 401 to some requests even for a correctly
-        // configured app, so a 401 is retried before it is believed.
-        var attempt = 0
-        while true {
-            attempt += 1
-            switch await ShazamGate.shared.run({ await SHSession().result(from: signature) }) {
-            case .match(let match):
-                guard let item = match.mediaItems.first else { return nil }
-                return SampleMatch(
-                    time: time,
-                    title: item.title ?? "",
-                    artist: item.artist ?? "",
-                    matchOffset: item.matchOffset,
-                    appleMusicURL: item.appleMusicURL,
-                    artworkURL: item.artworkURL,
-                    genres: item.genres)
-            case .noMatch:
-                return nil
-            case .error(let error, _):
-                let ns = error as NSError
-                let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
-                let status = (underlying?.userInfo["AMSStatusCode"] as? NSNumber)?.intValue
-                guard status == 401 else {
-                    // Now and then a request just fails, so it gets a second try.
-                    if attempt == 1 { continue }
-                    throw ScanError(message: "Shazam error: \(ns.localizedDescription) [\(ns.domain) \(ns.code)]")
-                }
-                await ShazamGate.shared.slowDown()
-                if attempt < 4 {
-                    try await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
-                    continue
-                }
-                throw ScanError(
-                    message: "Shazam keeps refusing requests (HTTP 401). Check that the ShazamKit App Service is enabled for "
-                        + "\(Bundle.main.bundleIdentifier ?? "this app") at developer.apple.com.",
-                    fatal: true)
-            }
-        }
+        guard let item = try await Shazam.song(in: samples) else { return nil }
+        return SampleMatch(
+            time: time,
+            title: item.title ?? "",
+            artist: item.artist ?? "",
+            matchOffset: item.matchOffset,
+            appleMusicURL: item.appleMusicURL,
+            artworkURL: item.artworkURL,
+            genres: item.genres)
     }
 
     private static func decode(url: URL, at time: Double, duration: Double) async throws -> [Float] {
@@ -193,49 +149,7 @@ nonisolated enum FileScanner {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw ScanError(message: "This file has no audio that can be read.", fatal: true)
         }
-        return try await AudioReading.run {
-            let reader = try AVAssetReader(asset: asset)
-            reader.timeRange = CMTimeRange(
-                start: CMTime(seconds: time, preferredTimescale: 44_100),
-                duration: CMTime(seconds: duration, preferredTimescale: 44_100))
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 32,
-                AVLinearPCMIsFloatKey: true,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false,
-            ])
-            guard reader.canAdd(output) else { throw ScanError(message: "This audio format cannot be decoded.", fatal: true) }
-            reader.add(output)
-            guard reader.startReading() else {
-                throw ScanError(message: "Decoding failed: \(reader.error?.localizedDescription ?? "unknown error")")
-            }
-
-            let wanted = Int(duration * sampleRate)
-            var samples = [Float]()
-            samples.reserveCapacity(wanted)
-            while samples.count < wanted, let sampleBuffer = output.copyNextSampleBuffer() {
-                guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
-                let count = CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size
-                guard count > 0 else { continue }
-                let old = samples.count
-                samples.append(contentsOf: repeatElement(0, count: count))
-                let status = samples.withUnsafeMutableBytes { raw in
-                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * MemoryLayout<Float>.size,
-                                               destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
-                }
-                if status != kCMBlockBufferNoErr { samples.removeLast(count) }
-            }
-            reader.cancelReading()
-
-            let frames = min(samples.count, wanted)
-            guard frames >= Int(3 * sampleRate) else {
-                throw ScanError(message: "Not enough audio could be decoded at \(Int(time))s.")
-            }
-            return Array(samples.prefix(frames))
-        }
+        return try await AudioReading.samples(of: track, in: asset, from: time, duration: duration)
     }
 
     /// Two samples of a song that is really playing move through it in step
@@ -322,7 +236,7 @@ nonisolated enum FileScanner {
     private static func listen(for song: LateSong, url: URL, at time: Double) async throws -> SampleMatch? {
         let length = window * max(1, 1 / song.speed) + 0.5
         let samples = try await decode(url: url, at: time, duration: length)
-        for variant in try TempoSearch.variants(samples, speed: song.speed, sampleRate: sampleRate, seconds: window) {
+        for variant in try TempoSearch.variants(samples, speed: song.speed, sampleRate: AudioReading.sampleRate, seconds: window) {
             try Task.checkCancellation()
             guard let match = try await shazam(variant, time: time), match.songKey == song.sample.songKey,
                   abs(match.matchOffset - (time - song.begin) * song.speed) <= 3 else { continue }

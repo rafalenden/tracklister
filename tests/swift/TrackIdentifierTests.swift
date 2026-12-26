@@ -36,14 +36,27 @@ final class TrackIdentifierTests: XCTestCase {
         let whole = await TrackIdentifier.handle(["audio": audio, "measure": true])
         XCTAssertEqual(whole["ok"] as? Bool, true, "\(whole)")
         // Less than three seconds are left after skipping four.
-        let short = await TrackIdentifier.handle(["audio": audio, "measure": true, "skip": 4])
-        XCTAssertEqual(short["ok"] as? Bool, false)
+        for skip in [4, 1e300] {
+            let short = await TrackIdentifier.handle(["audio": audio, "measure": true, "skip": skip])
+            XCTAssertEqual(short["ok"] as? Bool, false)
+        }
     }
 
     func testUnreadableAudioInTheMessageIsAnError() async {
         for audio in ["", "not base64!", String(repeating: "A", count: 8_000_004)] {
             let reply = await TrackIdentifier.handle(["audio": audio])
             XCTAssertEqual(reply["error"] as? String, "The audio in the message could not be read.")
+        }
+    }
+
+    func testNumbersInMessagesAreKeptInRange() {
+        // More samples than fit into memory, or into a number, would end the app.
+        XCTAssertEqual(TrackIdentifier.number(1e300, in: 0...60), 60)
+        XCTAssertEqual(TrackIdentifier.number(-1e300, in: 0...60), 0)
+        XCTAssertEqual(TrackIdentifier.number(1e-300, in: 0.5...2), 0.5)
+        XCTAssertEqual(TrackIdentifier.number(12.5, in: 0...60), 12.5)
+        for value in [nil, "12", Double.nan, Double.infinity, [1]] as [Any?] {
+            XCTAssertNil(TrackIdentifier.number(value, in: 0...60))
         }
     }
 
@@ -69,6 +82,14 @@ final class TrackIdentifierTests: XCTestCase {
         XCTAssertEqual(reply["ok"] as? Bool, false)
         XCTAssertEqual(reply["status"] as? Int, 403)
         XCTAssertNil(reply["fatal"])
+    }
+
+    func testDownloadsAreNotSentOnToOtherAddresses() async throws {
+        let reply = try await withServer(status: 302, body: Data(), headers: "Location: http://localhost:9/audio\r\n") {
+            await TrackIdentifier.handle(["segments": [$0]])
+        }
+        XCTAssertEqual(reply["ok"] as? Bool, false)
+        XCTAssertEqual(reply["status"] as? Int, 302)
     }
 
     func testUnreadableAudioIsAnError() async throws {
@@ -98,7 +119,7 @@ final class TrackIdentifierTests: XCTestCase {
                 Float(tones.reduce(0) { $0 + sin(2 * .pi * $1 * Double(i) / rate) } / 8)
             }
         }
-        let reference = try TrackIdentifier.signature(of: song)
+        let reference = try Shazam.signature(of: song)
         let slice = Array(song[Int(20 * rate)..<Int(34 * rate)])
         let found = try await TrackIdentifier.locate(slice, in: reference, window: 12)
         XCTAssertEqual(try XCTUnwrap(found).offset, 20, accuracy: 0.5)
@@ -114,14 +135,14 @@ final class TrackIdentifierTests: XCTestCase {
     }
 
     /// Answers every request on a loopback port with one fixed response.
-    private func withServer(status: Int, body: Data, _ run: (String) async -> [String: Any]) async throws -> [String: Any] {
+    private func withServer(status: Int, body: Data, headers: String = "", _ run: (String) async -> [String: Any]) async throws -> [String: Any] {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
-                let head = "HTTP/1.1 \(status) Test\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                let head = "HTTP/1.1 \(status) Test\r\n\(headers)Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
             }
         }

@@ -78,13 +78,15 @@
           ],
         },
         { "path": "SafariWebExtensionHandler.swift", "target-membership": [ "Tracklister Extension/compile-sources" ] },
-        { "path": "TrackIdentifier.swift", "target-membership": [ "Tracklister Extension/compile-sources" ] },
         { "path": "Info.plist" },
       ],
     }, {
       "kind": "group",
       "path": "Shared",
       "children": [
+        { "path": "TrackIdentifier.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
+        { "path": "Shazam.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
+        { "path": "AudioReading.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "BeatTempo.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "TempoSearch.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
       ],

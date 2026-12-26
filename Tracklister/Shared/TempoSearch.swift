@@ -1,6 +1,6 @@
 //
 //  TempoSearch.swift
-//  Shared by the app and the Safari extension.
+//  Shared by the app and the browser extensions.
 //
 //  DJs change a song's tempo while key lock keeps its pitch. Shazam copes with
 //  a few percent of that at most, so a slice it does not know is asked about
@@ -136,55 +136,4 @@ nonisolated enum TempoSearch {
         buffer.frameLength = AVAudioFrameCount(samples.count)
         return buffer
     }
-}
-
-/// Where audio is read. `AVAssetReader` blocks its thread while other threads
-/// do the work, so several at once on Swift's own few threads can wait for each
-/// other forever.
-nonisolated enum AudioReading {
-    private static let queue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.name = "Audio reading"
-        queue.maxConcurrentOperationCount = 3
-        queue.qualityOfService = .userInitiated
-        return queue
-    }()
-
-    static func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.addOperation { continuation.resume(with: Result(catching: work)) }
-        }
-    }
-}
-
-/// Lets a few Shazam requests through at once. Shazam's servers sometimes
-/// answer HTTP 401 when several arrive together, even for a correctly
-/// configured app; from then on requests go one at a time.
-actor ShazamGate {
-    static let shared = ShazamGate()
-
-    private var limit: Int
-    private var running = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    init(limit: Int = 6) { self.limit = limit }
-
-    func run<T>(_ operation: @Sendable () async throws -> T) async rethrows -> T {
-        if running < limit {
-            running += 1
-        } else {
-            // Whoever finishes hands its place over, so `running` stays as it is.
-            await withCheckedContinuation { waiters.append($0) }
-        }
-        defer {
-            running -= 1
-            while running < limit, !waiters.isEmpty {
-                running += 1
-                waiters.removeFirst().resume()
-            }
-        }
-        return try await operation()
-    }
-
-    func slowDown() { limit = 1 }
 }
