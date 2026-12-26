@@ -109,7 +109,7 @@ final class ScanModel {
             // Publish at most five previews per second during a burst of matches.
             // Always flush pending results at the end of a pass.
             var lastPreview: ContinuousClock.Instant?
-            func preview(_ match: SampleMatch?, final: Bool) {
+            @MainActor func preview(_ match: SampleMatch?, final: Bool) {
                 guard match != nil || pendingPreview != nil else { return }
                 pendingPreview = nil
                 if let match { samples.append(match) }
