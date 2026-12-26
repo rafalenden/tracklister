@@ -29,7 +29,7 @@ const EXPORTS = [
 const SITES = {
   'soundcloud.com': ['soundcloud.js', [
     'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage', 'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'sliceFor',
-    'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'pageCover', 'standInPlace', 'turnPage', 'linkifyTimestamps',
+    'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'linkifyTimestamps',
   ]],
   'www.youtube.com': ['youtube.js', ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer']],
 };
@@ -73,7 +73,10 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
   const manifest = JSON.parse(readWebext('manifest.json'));
   const scripts = manifest.content_scripts.find(({ js }) => js.includes(file)).js;
   for (const script of scripts.slice(0, -1)) {
-    const source = readWebext(script);
+    let source = readWebext(script);
+    if (script === 'soundcloud-panel.js') {
+      source = insertBefore(source, '\n  return {', '__export({ pageCover, standInPlace, turnPage });');
+    }
     run(script === file ? insertBefore(source, '\n  return {', `__export({ ${names.join(', ')}${setClientId} });`) : source, globals);
   }
   run(insertBefore(readWebext('content.js'), '})();', `__export({ ${EXPORTS.join(', ')}, setCurrent: (track) => (current = track) });`), globals);
