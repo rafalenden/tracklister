@@ -70,7 +70,12 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
   };
   const [file, names] = SITES[globals.location.hostname];
   const setClientId = file === 'soundcloud.js' ? ', setClientId: (id) => (clientId = id)' : '';
-  run(insertBefore(readWebext(file), '\n  return {', `__export({ ${names.join(', ')}${setClientId} });`), globals);
+  const manifest = JSON.parse(readWebext('manifest.json'));
+  const scripts = manifest.content_scripts.find(({ js }) => js.includes(file)).js;
+  for (const script of scripts.slice(0, -1)) {
+    const source = readWebext(script);
+    run(script === file ? insertBefore(source, '\n  return {', `__export({ ${names.join(', ')}${setClientId} });`) : source, globals);
+  }
   run(insertBefore(readWebext('content.js'), '})();', `__export({ ${EXPORTS.join(', ')}, setCurrent: (track) => (current = track) });`), globals);
   await new Promise((r) => setImmediate(r)); // let the start-up code finish
   return api;

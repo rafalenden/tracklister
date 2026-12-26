@@ -73,6 +73,8 @@
             { "path": "../../webext/background.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/images", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/manifest.json", "target-membership": [ "Tracklister Extension/resources" ] },
+            { "path": "../../webext/tracklist.js", "target-membership": [ "Tracklister Extension/resources" ] },
+            { "path": "../../webext/panel.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/content.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/soundcloud.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/soundcloud-page.js", "target-membership": [ "Tracklister Extension/resources" ] },
