@@ -509,6 +509,8 @@
       font-size: 10px; font-weight: 600; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .bpm:empty { display: none; }
     .art svg { width: 16px; height: 16px; fill: #8c8c8c; }
+    /* A cover that is dimmed lets through what is behind it. */
+    .art:has(img:not([hidden])) svg { visibility: hidden; }
     .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .meta { position: relative; min-width: 0; flex: 1; }
     .names { overflow-wrap: anywhere; }
