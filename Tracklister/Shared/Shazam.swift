@@ -37,6 +37,19 @@ nonisolated enum Shazam {
         return generator.signature()
     }
 
+    /// Retry an unrecognised slice at corrected tempos, comparing releases
+    /// by artist and title before converting the result for either client.
+    static func atOtherTempos(
+        _ samples: [Float], window: Double
+    ) async throws -> (match: SHMatchedMediaItem, rate: Double, confirmed: Bool)? {
+        try await TempoSearch.search(key: { item in
+            TempoSearch.songKey(artist: item.artist ?? "", title: item.title ?? "")
+        }) { rate in
+            try Task.checkCancellation()
+            return try await song(in: TempoSearch.stretch(samples, rate: rate, sampleRate: AudioReading.sampleRate, seconds: window))
+        }
+    }
+
     /// The song in Shazam's catalogue that the audio is from, or nil if it does
     /// not know it.
     ///

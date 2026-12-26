@@ -66,11 +66,8 @@ nonisolated enum TrackIdentifier {
             } else if message["tempos"] as? Bool == true {
                 // Second look at a slice that was not recognised as it is.
                 let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: TempoSearch.sourceLength(for: window))
-                let found = try await TempoSearch.search(key: songKey) { rate in
-                    try await shazam(TempoSearch.stretch(samples, rate: rate, sampleRate: AudioReading.sampleRate, seconds: window))
-                }
-                if let found {
-                    reply["match"] = found.match
+                if let found = try await Shazam.atOtherTempos(samples, window: window) {
+                    reply["match"] = describe(found.match)
                     reply["rate"] = found.rate
                     if !found.confirmed { reply["weak"] = true }
                     measure(samples)
@@ -263,10 +260,6 @@ nonisolated enum TrackIdentifier {
 
     private static func shazam(_ samples: [Float]) async throws -> [String: Any]? {
         try await Shazam.song(in: samples).map(describe)
-    }
-
-    private static func songKey(_ match: [String: Any]) -> String {
-        TempoSearch.songKey(artist: match["artist"] as? String ?? "", title: match["title"] as? String ?? "")
     }
 
     private static func describe(_ item: SHMatchedMediaItem) -> [String: Any] {

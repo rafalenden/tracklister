@@ -126,13 +126,8 @@ nonisolated enum FileScanner {
     @concurrent
     static func identifyAtOtherTempos(url: URL, at time: Double) async throws -> SampleMatch? {
         let samples = try await decode(url: url, at: time, duration: TempoSearch.sourceLength(for: window))
-        let found = try await TempoSearch.search(key: \.songKey) { rate in
-            try Task.checkCancellation()
-            return try await shazam(
-                TempoSearch.stretch(samples, rate: rate, sampleRate: AudioReading.sampleRate, seconds: window), time: time)
-        }
-        guard let found else { return nil }
-        var match = found.match
+        guard let found = try await Shazam.atOtherTempos(samples, window: window) else { return nil }
+        var match = sampleMatch(found.match, time: time)
         match.weak = !found.confirmed
         match.rate = found.rate
         match.bpm = BeatTempo.measure(samples, sampleRate: AudioReading.sampleRate)
@@ -140,8 +135,11 @@ nonisolated enum FileScanner {
     }
 
     private static func shazam(_ samples: [Float], time: Double) async throws -> SampleMatch? {
-        guard let item = try await Shazam.song(in: samples) else { return nil }
-        return SampleMatch(
+        try await Shazam.song(in: samples).map { sampleMatch($0, time: time) }
+    }
+
+    private static func sampleMatch(_ item: SHMatchedMediaItem, time: Double) -> SampleMatch {
+        SampleMatch(
             time: time,
             title: item.title ?? "",
             artist: item.artist ?? "",
