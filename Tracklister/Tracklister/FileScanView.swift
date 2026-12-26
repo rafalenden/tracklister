@@ -30,6 +30,7 @@ final class ScanModel {
     private(set) var reveals = 0
 
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var pendingPreview: [SampleMatch]?
     @ObservationIgnored private var scopedURL: URL?
     /// The song that was jumped to, which tells it from one that begins with it.
     @ObservationIgnored private var pickedID: String?
@@ -93,6 +94,7 @@ final class ScanModel {
 
     private func scan(_ url: URL) {
         task?.cancel()
+        pendingPreview = nil
         fileName = url.lastPathComponent
         tracks = []
         progress = 0
@@ -104,6 +106,21 @@ final class ScanModel {
             var samples: [SampleMatch] = []
             var gaps: [Double] = []
             var failures = 0
+            // Publish at most five previews per second during a burst of matches.
+            // Always flush pending results at the end of a pass.
+            var lastPreview: ContinuousClock.Instant?
+            func preview(_ match: SampleMatch?, final: Bool) {
+                guard match != nil || pendingPreview != nil else { return }
+                pendingPreview = nil
+                if let match { samples.append(match) }
+                let now = ContinuousClock.now
+                if !final, let lastPreview, now - lastPreview < .milliseconds(200) {
+                    pendingPreview = samples
+                    return
+                }
+                tracks = FileScanner.tracklist(from: samples)
+                lastPreview = now
+            }
 
             // Runs a few requests at once and hands over each result as it comes
             // in. Only a fatal or a repeated error ends the scan.
@@ -143,17 +160,16 @@ final class ScanModel {
                 let duration = try await FileScanner.duration(of: url)
                 let times = FileScanner.sampleTimes(duration: duration)
                 try await each(times) { try await FileScanner.identify(url: url, at: $0) } done: { count, time, match in
-                    if let match { samples.append(match) } else { gaps.append(time) }
+                    if match == nil { gaps.append(time) }
+                    preview(match, final: count == times.count)
                     // Each gap gets a second look below, so it is only half done.
                     progress = (Double(count) - Double(gaps.count) / 2) / Double(times.count)
-                    tracks = FileScanner.tracklist(from: samples)
                     status = "\(count)/\(times.count) samples · \(tracks.count) tracks"
                 }
                 let found = progress
                 try await each(gaps) { try await FileScanner.identifyAtOtherTempos(url: url, at: $0) } done: { count, _, match in
-                    if let match { samples.append(match) }
+                    preview(match, final: count == gaps.count)
                     progress = found + (1 - found) * Double(count) / Double(gaps.count)
-                    tracks = FileScanner.tracklist(from: samples)
                     status = "\(count)/\(gaps.count) gaps · \(tracks.count) tracks"
                 }
                 // A doubtful song is settled by listening right before and after it.
@@ -176,15 +192,15 @@ final class ScanModel {
                 let late = FileScanner.lateSongs(in: samples)
                 if !late.isEmpty { status = "Validating timestamps 0/\(late.count)" }
                 try await each(late) { try await FileScanner.findStart(of: $0, url: url) } done: { count, _, match in
-                    if let match { samples.append(match) }
-                    tracks = FileScanner.tracklist(from: samples)
+                    preview(match, final: count == late.count)
                     status = "Validating timestamps \(count)/\(late.count)"
                 }
-                tracks = FileScanner.tracklist(from: samples)
                 status = "\(tracks.count) tracks"
             } catch is CancellationError {
                 return
             } catch {
+                guard !Task.isCancelled else { return }
+                preview(nil, final: true)
                 errorMessage = error.localizedDescription
                 status = tracks.isEmpty ? "Failed" : "\(tracks.count) tracks (interrupted)"
             }
@@ -195,6 +211,8 @@ final class ScanModel {
     func stop() {
         task?.cancel()
         task = nil
+        if let pendingPreview { tracks = FileScanner.tracklist(from: pendingPreview) }
+        pendingPreview = nil
         isScanning = false
         status = "\(tracks.count) tracks (stopped early)"
     }

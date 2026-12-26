@@ -239,7 +239,10 @@
   }
 
   function buildTracklist(samples) {
-    const entries = groupSamples(samples);
+    return tracksFromGroups(groupSamples(samples));
+  }
+
+  function tracksFromGroups(entries) {
     const kept = entries.filter(
       (e) =>
         e.sure ||
@@ -291,7 +294,7 @@
   function songsHeard(samples) {
     const entries = groupSamples(samples);
     const sure = entries.filter((e) => e.sure).length;
-    if (entries.length - sure <= sure * CFG.guesses) return buildTracklist(samples);
+    if (entries.length - sure <= sure * CFG.guesses) return tracksFromGroups(entries);
     return buildTracklist(entries.filter((e) => e.playsOn || e.samples.some((s) => s.listed)).flatMap((e) => e.samples));
   }
 
@@ -1302,8 +1305,10 @@
           progress: Math.min(1, settled / (fullPlan.length + extras)),
         });
       };
+      let trackCount = 0;
       const render = () => {
         const entries = songsHeard(samples);
+        trackCount = entries.length;
         ui.showEntries(entries, onSeek, `Listening… nothing recognised yet.${site.listeningNote ?? ''}`);
         showStatus(entries.length);
         findCovers();
@@ -1374,7 +1379,8 @@
             const hopeless = res?.fatal && (samples.length === 0 ? failures >= 2 : failures >= 6);
             if (res?.native === false || hopeless || failures >= 8) fatal = res?.error || 'The native app did not answer.';
           }
-          render();
+          if (res?.match) render();
+          else showStatus(trackCount);
         }
       };
       const going = () => alive() && !fatal && !stopped;
@@ -1387,7 +1393,7 @@
         render();
         // No sample comes back while the audio is waited for, so that is looked at apart.
         const watch = setInterval(() => {
-          if (going() && (site.waitingFor?.() ?? null) !== waitingFor) showStatus(songsHeard(samples).length);
+          if (going() && (site.waitingFor?.() ?? null) !== waitingFor) showStatus(trackCount);
         }, CFG.waitCheck);
         try {
           await Promise.all(Array.from({ length: CFG.concurrency }, worker));

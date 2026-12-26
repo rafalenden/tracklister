@@ -665,3 +665,13 @@ test('late answers cannot overwrite a newer scan of the same track', async () =>
   assert.equal(saved.samples.length, 40);
   assert.ok(saved.samples.every((s) => s.match.artist === 'New'));
 });
+
+test('empty samples update progress without redrawing the list', async () => {
+  const s = await setup({ identify: async () => ({ ok: true }) });
+  let draws = 0;
+  s.api.ui.showEntries = () => draws++;
+  await s.api.scan(track);
+  assert.equal(s.sent.length, 80);
+  assert.ok(draws < 6);
+  assert.equal(s.panel.status, '0 tracks');
+});
