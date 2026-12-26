@@ -137,36 +137,57 @@ nonisolated enum TrackIdentifier {
         url.scheme == "http" && url.host == "127.0.0.1" && allowedHostSuffixes.contains("127.0.0.1")
     }
 
-    private static func fetch(_ url: URL) async throws -> Data {
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(from: url, delegate: RedirectGuard())
-        } catch is URLError {
-            // Usually a passing problem, so it gets a second try.
-            (data, response) = try await session.data(from: url, delegate: RedirectGuard())
+    private static let oversized = ScanError(message: "The downloaded audio is too large.")
+
+    private static func fetch(_ url: URL, limit: Int) async throws -> Data {
+        for attempt in 0...1 {
+            do {
+                let (bytes, response) = try await session.bytes(from: url, delegate: RedirectGuard())
+                defer { bytes.task.cancel() }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+                guard (200..<300).contains(status) else {
+                    throw ScanError(message: "Audio download failed (HTTP \(status)).", status: status)
+                }
+                guard response.expectedContentLength <= limit else { throw oversized }
+                // Content-Length can be missing or reflect the compressed size.
+                var data = Data()
+                for try await byte in bytes {
+                    guard data.count < limit else { throw oversized }
+                    data.append(byte)
+                }
+                return data
+            } catch is URLError where attempt == 0 {
+                try Task.checkCancellation()
+            }
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
-        guard (200..<300).contains(status) else {
-            throw ScanError(message: "Audio download failed (HTTP \(status)).", status: status)
-        }
-        return data
+        throw URLError(.cannotLoadFromNetwork)
     }
 
-    private static func download(initURL: URL?, segments: [URL]) async throws -> Data {
+    /// Keep a bounded number of segments in flight, including for whole songs.
+    static func download(initURL: URL?, segments: [URL], limit: Int = largestSlice) async throws -> Data {
         var audio = Data()
         if let initURL {
-            audio.append(try await initSegments.data(for: initURL, fetch: fetch))
+            audio = try await initSegments.data(for: initURL) { try await fetch($0, limit: 1_000_000) }
+            guard audio.count <= limit else { throw oversized }
         }
-        // Fetch in parallel, then stitch back together in playlist order.
-        let parts = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
-            for (index, url) in segments.enumerated() {
-                group.addTask { (index, try await fetch(url)) }
+        for start in stride(from: 0, to: segments.count, by: 4) {
+            let batch = segments[start..<min(start + 4, segments.count)]
+            let remaining = limit - audio.count
+            let parts = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                for (index, url) in batch.enumerated() {
+                    group.addTask { (index, try await fetch(url, limit: min(remaining, largestSlice))) }
+                }
+                var parts = [Data](repeating: Data(), count: batch.count)
+                var available = remaining
+                for try await (index, data) in group {
+                    guard data.count <= available else { throw oversized }
+                    available -= data.count
+                    parts[index] = data
+                }
+                return parts
             }
-            var parts = [Data](repeating: Data(), count: segments.count)
-            for try await (index, data) in group { parts[index] = data }
-            return parts
+            for part in parts { audio.append(part) }
         }
-        parts.forEach { audio.append($0) }
         return audio
     }
 
@@ -216,7 +237,8 @@ nonisolated enum TrackIdentifier {
         let ext = (message["ext"] as? String) == "mp3" ? "mp3" : "mp4"
         // Signed query strings change, the path identifies the stream.
         return try await references.signature(for: (first.host ?? "") + first.path) {
-            let audio = try await download(initURL: initURL, segments: segments)
+            // Up to twelve minutes at 320 kbps plus container overhead.
+            let audio = try await download(initURL: initURL, segments: segments, limit: 32_000_000)
             return try Shazam.signature(of: await decode(audio, fileExtension: ext, skip: 0, duration: longestReference))
         }
     }

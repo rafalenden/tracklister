@@ -89,6 +89,23 @@ final class TrackIdentifierTests: XCTestCase {
         }
     }
 
+    func testDownloadBudgetIncludesAllParts() async throws {
+        _ = try await withServer(status: 200, body: Data([1, 2, 3])) { address in
+            let url = URL(string: address)!
+            for limit in [2, 5, 6] {
+                do {
+                    let data = try await TrackIdentifier.download(initURL: nil, segments: [url, url], limit: limit)
+                    XCTAssertEqual(limit, 6)
+                    XCTAssertEqual(data, Data([1, 2, 3, 1, 2, 3]))
+                } catch {
+                    XCTAssertLessThan(limit, 6)
+                    XCTAssertEqual(error.localizedDescription, "The downloaded audio is too large.")
+                }
+            }
+            return [:]
+        }
+    }
+
     func testHTTPStatusIsReported() async throws {
         // The web extension relies on this to refresh expired addresses.
         let reply = try await withServer(status: 403, body: Data()) { await TrackIdentifier.handle(["segments": [$0]]) }
