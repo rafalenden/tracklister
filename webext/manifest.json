@@ -30,12 +30,12 @@
     },
     {
       "matches": ["*://soundcloud.com/*"],
-      "js": ["soundcloud-panel.js", "soundcloud.js", "tracklist.js", "panel.js", "content.js"],
+      "js": ["soundcloud-panel.js", "soundcloud.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["*://www.youtube.com/*"],
-      "js": ["youtube.js", "tracklist.js", "panel.js", "content.js"],
+      "js": ["youtube.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
       "run_at": "document_idle"
     }
   ],

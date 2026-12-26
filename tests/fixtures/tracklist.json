@@ -1,4 +1,11 @@
 {
+  "tempos": [
+    { "genres": [], "bpm": 87, "expected": 174 },
+    { "genres": ["Deep House"], "bpm": 95, "expected": 95 },
+    { "genres": ["Dance"], "bpm": 190, "expected": 95 },
+    { "genres": ["Dance", "Hip-Hop/Rap"], "bpm": 180, "expected": 90 },
+    { "genres": ["Pop"], "bpm": 160, "expected": 80 }
+  ],
   "timestamps": [
     { "seconds": 0, "text": "0:00" },
     { "seconds": 9.9, "text": "0:09" },

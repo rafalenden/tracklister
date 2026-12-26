@@ -5,6 +5,8 @@ import XCTest
 /// The cases in tests/fixtures/tracklist.json also run against the web
 /// extension in tests/js, because both must build the same tracklist.
 private struct Fixtures: Decodable {
+    struct Tempo: Decodable { var genres: [String], bpm: Double, expected: Double }
+    var tempos: [Tempo]
     struct Timestamp: Decodable { var seconds: Double, text: String }
     struct Sample: Decodable {
         var time: Double, artist: String, title: String, matchOffset: Double
@@ -27,6 +29,13 @@ private struct Fixtures: Decodable {
 }
 
 final class FileScannerTests: XCTestCase {
+
+    func testSharedTempoRules() throws {
+        for item in try Fixtures.load().tempos {
+            let match = SampleMatch(time: 0, title: "One", artist: "A", matchOffset: 0, bpm: item.bpm, genres: item.genres)
+            XCTAssertEqual(FileScanner.tempo(of: [match])?.own, item.expected)
+        }
+    }
 
     func testTimestamps() throws {
         for item in try Fixtures.load().timestamps {

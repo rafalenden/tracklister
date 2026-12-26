@@ -74,13 +74,11 @@ globalThis.tracklisterRules = (CFG) => {
   // 95 and 190 (drum and bass at 174, not at 87), and other music is counted
   // between 80 and 160 (hip-hop at 90, not at 180). Nothing known about a song
   // counts as dance music, which is what DJ sets mostly are.
-  const DANCE = ['dance', 'electro', 'house', 'techno', 'trance', 'drum', 'jungle', 'break', 'garage', 'hardcore', 'dubstep', 'bass'];
-  // Not counted that way, even when Shazam files them under dance as well.
-  const NOT_DANCE = ['hip-hop', 'hip hop', 'rap', 'r&b', 'reggae', 'dancehall', 'downtempo', 'ambient', 'lounge', 'chill'];
+  const rules = globalThis.tracklisterTempo;
   function tempoRange(genres) {
     const names = genres.map((g) => String(g).toLowerCase());
     const has = (words) => names.some((name) => words.some((word) => name.includes(word)));
-    return !names.length || (has(DANCE) && !has(NOT_DANCE)) ? [95, 190] : [80, 160];
+    return !names.length || (has(rules.danceWords) && !has(rules.otherWords)) ? rules.dance : rules.other;
   }
   // Half or double `tempo`, as often as it takes to be within the range.
   function foldTempo(tempo, [low, high]) {
@@ -102,7 +100,7 @@ globalThis.tracklisterRules = (CFG) => {
     // here: each sample is compared at the doubling nearest to the other.
     const tempos = own.map((s) => s.bpm).filter((x) => Number.isFinite(x) && x > 0);
     const groups = tempos.map((x) => {
-      const near = tempos.map((y) => [y, y / 2 ** Math.round(Math.log2(y / x))]).filter(([, moved]) => Math.abs(moved / x - 1) <= 0.02);
+      const near = tempos.map((y) => [y, y / 2 ** Math.round(Math.log2(y / x))]).filter(([, moved]) => Math.abs(moved / x - 1) <= rules.tolerance);
       return { tempos: near.map(([, moved]) => moved), unchanged: near.filter(([y, moved]) => y === moved).length };
     });
     if (!groups.length) return null;

@@ -17,18 +17,6 @@ nonisolated enum BeatTempo {
     /// doubling; which half a song is said to have goes by its style.
     private static let heard = 65.0..<130.0
 
-    /// Where DJs count dance music: drum and bass at 174, not at 87.
-    static let danceRange = 95.0..<190.0
-    /// Where other music is counted: hip-hop at 90, not at 180.
-    static let otherRange = 80.0..<160.0
-
-    /// Styles counted the way dance music is, and those that are not even
-    /// when Shazam files them under dance or electronic as well.
-    private static let danceWords = [
-        "dance", "electro", "house", "techno", "trance", "drum", "jungle", "break", "garage", "hardcore", "dubstep", "bass",
-    ]
-    private static let otherWords = ["hip-hop", "hip hop", "rap", "r&b", "reggae", "dancehall", "downtempo", "ambient", "lounge", "chill"]
-
     /// How well the beats have to line up (1 is perfectly) to count as a beat.
     private static let threshold = 0.1
     private static let framesPerSecond = 100.0
@@ -166,7 +154,7 @@ nonisolated enum BeatTempo {
         let groups = tempos.map { tempo -> (count: Int, unchanged: Int, tempos: [Double]) in
             // Every sample at the doubling nearest to this one.
             let near = tempos.map { (measured: $0, moved: $0 / pow(2, log2($0 / tempo).rounded())) }
-                .filter { abs($0.moved / tempo - 1) <= 0.02 }
+                .filter { abs($0.moved / tempo - 1) <= tolerance }
             return (near.count, near.filter { $0.measured == $0.moved }.count, near.map(\.moved))
         }
         guard let group = groups.max(by: { ($0.count, $0.unchanged) < ($1.count, $1.unchanged) }) else { return nil }

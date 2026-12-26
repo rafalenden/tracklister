@@ -72,3 +72,8 @@ describe('the app', () => {
     assert.ok(!read('Tracklister/Tracklister/Tracklister.entitlements').includes('temporary-exception'));
   });
 });
+
+test('Swift and the extension share tempo settings', async () => {
+  const { swift } = await import('../../scripts/tempo.mjs');
+  assert.equal(read('Tracklister/Shared/TempoRules.swift'), swift, 'Run npm run tempo to update TempoRules.swift');
+});

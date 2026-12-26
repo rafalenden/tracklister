@@ -73,6 +73,7 @@
             { "path": "../../webext/background.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/images", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/manifest.json", "target-membership": [ "Tracklister Extension/resources" ] },
+            { "path": "../../webext/tempo.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/tracklist.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/panel.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/content.js", "target-membership": [ "Tracklister Extension/resources" ] },
@@ -95,6 +96,7 @@
         { "path": "Shazam.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "AudioReading.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "BeatTempo.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
+        { "path": "TempoRules.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "TempoSearch.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
       ],
     }, {

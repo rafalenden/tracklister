@@ -2,6 +2,7 @@
   "name": "tracklister",
   "private": true,
   "scripts": {
+    "tempo": "node scripts/tempo.mjs",
     "extensions": "node scripts/extensions.mjs",
     "test": "npm run test:js && npm run test:swift",
     "test:js": "node --test \"tests/js/*.test.mjs\"",

@@ -7,6 +7,12 @@ const toSamples = (list) => list.map(({ time, weak, rate, extra, checked, under,
 
 // The same cases run against FileScanner in tests/swift.
 describe('rules shared with the app', () => {
+  for (const { genres, bpm, expected } of fixtures.tempos) {
+    test(`tempo of ${genres.join(', ') || 'unknown genre'} at ${bpm} BPM`, () => {
+      const [entry] = api.buildTracklist([{ time: 0, bpm, match: { artist: 'A', title: 'One', matchOffset: 0, genres } }]);
+      assert.equal(entry.tempo.own, expected);
+    });
+  }
   for (const { seconds, text } of fixtures.timestamps) {
     test(`${seconds}s is shown as ${text}`, () => assert.equal(api.fmtTime(seconds), text));
   }
