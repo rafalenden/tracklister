@@ -158,13 +158,8 @@ final class ScanModel {
                 }
                 // A doubtful song is settled by listening right before and after it.
                 let doubtful = FileScanner.doubtfulSamples(in: samples)
-                let latest = duration - FileScanner.window / 2
-                var nearby: [Double] = []
-                for index in doubtful {
-                    for time in [samples[index].time - 10, samples[index].time + 10] where time >= 0 && time < latest {
-                        nearby.append(time)
-                    }
-                }
+                let checks = doubtful.map { FileScanner.checkTimes(around: samples[$0].time, duration: duration) }
+                let nearby = checks.flatMap { $0 }
                 try await each(nearby) { time in
                     if let match = try await FileScanner.identify(url: url, at: time) { return match }
                     return try await FileScanner.identifyAtOtherTempos(url: url, at: time)
@@ -175,7 +170,7 @@ final class ScanModel {
                     }
                     status = "\(count)/\(nearby.count) checks · \(tracks.count) tracks"
                 }
-                for index in doubtful { samples[index].checked = true }
+                for (index, times) in zip(doubtful, checks) where !times.isEmpty { samples[index].checked = true }
                 tracks = FileScanner.tracklist(from: samples)
                 // Songs caught late may have been playing underneath the one before.
                 let late = FileScanner.lateSongs(in: samples)

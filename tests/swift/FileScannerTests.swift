@@ -111,7 +111,12 @@ final class FileScannerTests: XCTestCase {
 
     func testSampleTimesOfShortFiles() {
         XCTAssertEqual(FileScanner.sampleTimes(duration: 16), [8])
-        XCTAssertEqual(FileScanner.sampleTimes(duration: 4), [])
+        for seconds in [4.0, 10, 12] {
+            XCTAssertEqual(FileScanner.sampleTimes(duration: seconds), [0])
+            XCTAssertTrue(FileScanner.checkTimes(around: 0, duration: seconds).isEmpty)
+        }
+        XCTAssertEqual(FileScanner.sampleTimes(duration: 3), [])
+        XCTAssertEqual(FileScanner.checkTimes(around: 40, duration: 60), [30, 50])
     }
 
     func testDurationOfAudioFile() async throws {

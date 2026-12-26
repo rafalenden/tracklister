@@ -97,12 +97,19 @@ nonisolated enum FileScanner {
     /// Sample times in coarse-to-fine order, so the whole file gets an outline
     /// first and the detail fills in afterwards.
     static func sampleTimes(duration: Double) -> [Double] {
+        guard duration > AudioReading.shortest else { return [] }
+        if duration <= window { return [0] }
         let times = Array(stride(from: min(10, duration / 2), to: duration - window / 2, by: step))
         var order: [Double] = []
         for (mod, rem) in [(4, 0), (4, 2), (2, 1)] {
             for (index, time) in times.enumerated() where index % mod == rem { order.append(time) }
         }
         return order
+    }
+
+    /// Only discard a doubtful hit when there is room to check it.
+    static func checkTimes(around time: Double, duration: Double) -> [Double] {
+        [time - 10, time + 10].filter { $0 >= 0 && $0 < duration - window / 2 }
     }
 
     /// Decodes the slice starting at `time` and asks Shazam what it is.
