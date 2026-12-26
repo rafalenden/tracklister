@@ -111,7 +111,7 @@
     if (a.time > b.time) [a, b] = [b, a];
     const passed = b.time - a.time;
     const moved = b.match.matchOffset - a.match.matchOffset;
-    return passed > 0 && passed <= 120 && Math.abs(moved - passed / (b.rate ?? a.rate ?? 1)) <= passed * 0.12 + 1;
+    return moved > 0 && passed > 0 && passed <= 120 && Math.abs(moved - passed / (b.rate ?? a.rate ?? 1)) <= passed * 0.12 + 1;
   }
 
   // How a song moves through the set: when its very beginning played (or would
@@ -153,7 +153,7 @@
   }
   // Half or double `tempo`, as often as it takes to be within the range.
   function foldTempo(tempo, [low, high]) {
-    if (!(tempo > 0)) return tempo;
+    if (!Number.isFinite(tempo) || !(tempo > 0)) return tempo;
     while (tempo < low) tempo *= 2;
     while (tempo >= high) tempo /= 2;
     return tempo;
@@ -169,7 +169,7 @@
     // Single measurements can be off, during a transition for instance, so the
     // one most samples agree on counts. Half and double are the same tempo
     // here: each sample is compared at the doubling nearest to the other.
-    const tempos = own.map((s) => s.bpm).filter((x) => x > 0);
+    const tempos = own.map((s) => s.bpm).filter((x) => Number.isFinite(x) && x > 0);
     const groups = tempos.map((x) => {
       const near = tempos.map((y) => [y, y / 2 ** Math.round(Math.log2(y / x))]).filter(([, moved]) => Math.abs(moved / x - 1) <= 0.02);
       return { tempos: near.map(([, moved]) => moved), unchanged: near.filter(([y, moved]) => y === moved).length };
@@ -185,6 +185,7 @@
     );
     const speed = speeds.length ? median(speeds) : 1 / (own[0].rate ?? 1);
     // The song's style says whether it is this tempo or half of it.
+    if (!(speed > 0) || !Number.isFinite(measured / speed)) return null;
     const tempo = foldTempo(measured / speed, tempoRange(own.flatMap((s) => s.match.genres ?? [])));
     // Doubled or halved along with it.
     return { own: tempo, played: measured * (tempo / (measured / speed)), exact: speeds.length > 0 };

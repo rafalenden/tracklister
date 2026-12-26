@@ -205,3 +205,10 @@ test('punctuation inside a name does not make it another artist', () => {
   assert.ok(api.isListedAs({ artist: 'En:vy', title: 'Damaio' }, { artist: 'Envy', title: 'Damaio' }));
   assert.ok(api.isListedAs({ artist: 'L.F.T.', title: 'Cursed Ship' }, { artist: 'LFT', title: 'Cursed Ship' }));
 });
+
+test('stationary offsets do not determine speed', () => {
+  const samples = [10, 11].map((time) => ({ time, bpm: 120, match: { artist: 'A', title: 'One', matchOffset: 5 } }));
+  const [entry] = api.buildTracklist(samples);
+  assert.deepEqual(entry.tempo, { own: 120, played: 120, exact: false });
+  assert.equal(entry.start, 5);
+});

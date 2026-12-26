@@ -3,6 +3,13 @@ import XCTest
 
 final class BeatTempoTests: XCTestCase {
 
+    func testStationaryOffsetsDoNotDetermineSpeed() throws {
+        let samples = [sample(10, 5, bpm: 120), sample(11, 5, bpm: 120)]
+        let tempo = try XCTUnwrap(FileScanner.tempo(of: samples))
+        XCTAssertEqual(tempo.label, "~120 BPM")
+        XCTAssertEqual(BeatTempo.fold(.infinity, into: 95..<190), .infinity)
+    }
+
     private let sampleRate = 44_100.0
 
     /// A kick on every beat, a clap on every second one and a hat in between.

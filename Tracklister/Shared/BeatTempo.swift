@@ -101,7 +101,7 @@ nonisolated enum BeatTempo {
 
     /// Half or double `tempo`, as often as it takes to be within `range`.
     static func fold(_ tempo: Double, into range: Range<Double>) -> Double {
-        guard tempo > 0, range.lowerBound > 0, range.upperBound >= range.lowerBound * 2 else { return tempo }
+        guard tempo.isFinite, tempo > 0, range.lowerBound > 0, range.upperBound >= range.lowerBound * 2 else { return tempo }
         var tempo = tempo
         while tempo < range.lowerBound { tempo *= 2 }
         while tempo >= range.upperBound { tempo /= 2 }

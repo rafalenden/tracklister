@@ -158,7 +158,7 @@ nonisolated enum FileScanner {
     private static func inStep(_ x: SampleMatch, _ y: SampleMatch) -> Bool {
         let (a, b) = x.time <= y.time ? (x, y) : (y, x)
         let passed = b.time - a.time
-        guard passed > 0, passed <= 120 else { return false }
+        guard b.matchOffset > a.matchOffset, passed > 0, passed <= 120 else { return false }
         let rate = b.rate != 1 ? b.rate : a.rate
         return abs(b.matchOffset - a.matchOffset - passed / rate) <= passed * 0.12 + 1
     }
@@ -190,6 +190,7 @@ nonisolated enum FileScanner {
         let speed = exact ?? 1 / own[0].rate
         // Half and double the tempo fit the same beat: the song's style says
         // which of them it is.
+        guard speed > 0, (measured / speed).isFinite else { return nil }
         let tempo = BeatTempo.fold(measured / speed, into: BeatTempo.range(genres: own.flatMap(\.genres)))
         // Doubled or halved along with it.
         return SongTempo(own: tempo, played: measured * (tempo / (measured / speed)), exact: exact != nil)
