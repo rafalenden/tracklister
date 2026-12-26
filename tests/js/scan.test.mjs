@@ -648,3 +648,20 @@ describe('scanning', () => {
     assert.deepEqual(s.labels(), ['Try again']);
   });
 });
+
+test('late answers cannot overwrite a newer scan of the same track', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  let delayed = true;
+  const s = await setup({ identify: () => delayed ? promise : song('New') });
+  const first = s.api.scan(track);
+  await new Promise((done) => setImmediate(done));
+  assert.ok(s.sent.length);
+  delayed = false;
+  await s.api.scan(track, { force: true });
+  resolve(song('Old'));
+  await first;
+  const saved = s.storage.data[KEY];
+  assert.equal(saved.complete, true);
+  assert.equal(saved.samples.length, 40);
+  assert.ok(saved.samples.every((s) => s.match.artist === 'New'));
+});

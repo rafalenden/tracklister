@@ -26,6 +26,17 @@
   };
 
   let runId = 0;
+  // A scan can finish saving after navigation, until another scan owns that key.
+  const writers = new Map();
+  function beginScan(track, samples, state) {
+    const id = ++runId;
+    const cacheKey = CFG.cachePrefix + track.id;
+    writers.set(cacheKey, id);
+    const save = () => {
+      if (writers.get(cacheKey) === id) store({ [cacheKey]: { v: 5, at: Date.now(), ...state(), samples } });
+    };
+    return { cacheKey, alive: () => id === runId, save };
+  }
   let current = null; // the track on the page
   let nowPlaying = null; // of a live stream: when the song that plays right now was heard last
 
@@ -1124,9 +1135,6 @@
   }
 
   async function scan(track, { force = false } = {}) {
-    const id = ++runId;
-    const alive = () => id === runId;
-    const cacheKey = CFG.cachePrefix + track.id;
     // Nothing is shown for a jump that did not land: seekTo already retried,
     // and the next click (which replaces any jump still waiting) tries again.
     const onSeek = (sec) => seekTo(sec, track);
@@ -1136,11 +1144,12 @@
     const samples = [];
     let saveTimer = null;
     let complete = false;
+    const { cacheKey, alive, save } = beginScan(track, samples, () => ({ complete }));
     let stopped = false;
     const saveNow = () => {
       clearTimeout(saveTimer);
       saveTimer = null;
-      store({ [cacheKey]: { v: 5, at: Date.now(), complete, samples } });
+      save();
     };
     const saveSoon = () => {
       saveTimer ??= setTimeout(saveNow, 1500);
@@ -1205,6 +1214,7 @@
           return;
         }
         await ext.storage.local.remove(cacheKey);
+        if (!alive()) return;
       } else {
         const cached = (await ext.storage.local.get(cacheKey))[cacheKey];
         if (!alive()) return;
@@ -1616,11 +1626,8 @@
   // other set, which also finds what was played before the page was opened.
 
   async function listen(track) {
-    const id = ++runId;
-    const alive = () => id === runId;
-    const cacheKey = CFG.cachePrefix + track.id;
     const samples = [];
-    const save = () => store({ [cacheKey]: { v: 5, at: Date.now(), live: true, samples } });
+    const { cacheKey, alive, save } = beginScan(track, samples, () => ({ live: true }));
     const entries = () => songsHeard(samples);
     // The song is the one playing if it was in the last piece that was heard.
     const mark = () => (nowPlaying = samples.at(-1)?.match ? samples.at(-1).time : null);
