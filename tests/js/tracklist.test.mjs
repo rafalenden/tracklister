@@ -153,6 +153,27 @@ describe('tracklist in the description', () => {
   });
 });
 
+describe('a song that guesses had cut in two', () => {
+  const hits = (title, times, offset = (t) => t) => times.map((time) => ({ time, match: { artist: 'A', title, matchOffset: offset(time) } }));
+  // Shazam's guesses, each of them once and found wrong.
+  const guesses = (times) => times.map((time) => ({ time, checked: true, match: { artist: 'X', title: `Guess ${time}`, matchOffset: 0 } }));
+  // The second half starts over, as when the DJ jumps back in the song.
+  const back = (t) => t - 150;
+  const list = (samples) => api.buildTracklist(samples).map((e) => [e.match.title, e.start, e.last, e.hits, e.sure]);
+
+  test('is listed once', () => {
+    assert.deepEqual(list([...hits('One', [10, 40]), ...guesses([70, 100, 130]), ...hits('One', [160, 190], back)]), [['One', 0, 190, 4, true]]);
+  });
+  test('is listed again after another song', () => {
+    const between = hits('Two', [70, 100, 130], (t) => t - 70);
+    assert.deepEqual(list([...hits('One', [10, 40]), ...between, ...guesses([145, 150, 155]), ...hits('One', [160, 190], back)]).map(([title]) => title), ['One', 'Two', 'One']);
+  });
+  test('is listed again after a long time', () => {
+    const later = hits('One', [400, 430], (t) => t - 390);
+    assert.deepEqual(list([...hits('One', [10, 40]), ...guesses([100, 200, 300]), ...later]).map(([title]) => title), ['One', 'One']);
+  });
+});
+
 test('a song takes its cover from any of its samples', () => {
   const at = (time, artworkURL) => ({ time, match: { artist: 'A', title: 'One', matchOffset: time, artworkURL } });
   assert.equal(api.buildTracklist([at(10), at(40, 'https://img/one.jpg')])[0].match.artworkURL, 'https://img/one.jpg');

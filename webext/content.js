@@ -237,6 +237,20 @@
           // after it: almost always a wrong guess.
           !entries.some((o) => o.hits > 1 && o !== e && o.first < e.first && o.last > e.last))
     );
+    // Guesses in the middle of a song can make two entries of it. With those left out, the
+    // two are next to each other, and are one again if no more than a blend is between them.
+    for (let i = kept.length - 1; i > 0; i--) {
+      const [a, b] = [kept[i - 1], kept[i]];
+      if (a.key !== b.key || b.first - a.last > CFG.blend) continue;
+      a.samples = [...a.samples, ...b.samples].sort((x, y) => x.time - y.time);
+      a.hits += b.hits;
+      a.first = Math.min(a.first, b.first);
+      a.last = Math.max(a.last, b.last);
+      a.playsOn ||= b.playsOn;
+      a.sure = a.playsOn || a.hits > 2;
+      a.tempo = tempoOf(a.samples);
+      kept.splice(i, 1);
+    }
     // Shazam names the louder song, so one that is mixed in is caught late and
     // its start has to be back-dated. Only songs in the list count as the one
     // before it, not guesses left out above, nor one that was still underneath.
