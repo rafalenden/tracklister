@@ -15,6 +15,7 @@
       "kind": "group",
       "path": "Tracklister",
       "children": [
+        { "path": "Main.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "AppDelegate.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "ViewController.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "FileScanner.swift", "target-membership": [ "Tracklister/compile-sources" ] },
@@ -22,6 +23,8 @@
         { "path": "SetPlayer.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "PlayerBar.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "MediaKeys.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "NativeHost.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "Browsers.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         {
           "kind": "variant-group",
           "name": "Main.storyboard",
@@ -84,6 +87,7 @@
       "kind": "group",
       "path": "Shared",
       "children": [
+        { "path": "ExtensionMessages.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "TrackIdentifier.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "Shazam.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "AudioReading.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
@@ -121,7 +125,7 @@
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
-        "CODE_SIGN_ENTITLEMENTS": "Tracklister/Tracklister.entitlements",
+        "CODE_SIGN_ENTITLEMENTS": "Tracklister/Tracklister Browsers.entitlements",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
         "CURRENT_PROJECT_VERSION": "1",
@@ -151,6 +155,7 @@
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "REGISTER_APP_GROUPS": "YES",
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "BROWSER_SUPPORT $(inherited)",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
         "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
         "SWIFT_EMIT_LOC_STRINGS": "YES",

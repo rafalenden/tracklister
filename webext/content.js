@@ -737,6 +737,11 @@
         settle();
         return;
       }
+      // Firefox also runs a new version of the extension in pages that are open. The panel of
+      // the old version is still there then, and no longer does anything.
+      for (const doc of [document, ...[...document.querySelectorAll('iframe')].map((frame) => frame.contentDocument)]) {
+        for (const old of doc?.querySelectorAll('tracklister-panel, tracklister-tab, tracklister-cover') ?? []) old.remove();
+      }
       host = document.createElement('tracklister-panel');
       root = host.attachShadow({ mode: 'closed' });
       root.append(el('style', null, STYLE + site.STYLE));
@@ -775,9 +780,11 @@
       currentRow = null;
     }
 
-    function setStatus(text, { busy = false, progress = null } = {}) {
+    // `whole` is for what has to be read to the end, even if it takes a few lines.
+    function setStatus(text, { busy = false, progress = null, whole = false } = {}) {
       mount();
       els.status.textContent = text;
+      els.status.classList.toggle('wrap', whole);
       els.dot.classList.toggle('busy', busy);
       els.fill.style.width = progress == null ? '0' : `${Math.round(progress * 100)}%`;
     }
@@ -981,9 +988,7 @@
       els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior: 'smooth' });
     }
 
-    const expandStatus = (on) => els?.status.classList.toggle('wrap', on);
-
-    return { settle, expandStatus, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
+    return { settle, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
   })();
 
   // ------------------------------------------------------------------ seek
@@ -1021,12 +1026,26 @@
 
   // ------------------------------------------------------------------ scan
 
-  const nativeIdentify = (payload) =>
-    ext.runtime.sendMessage({ type: 'identify', ...payload }).catch((err) => ({
-      ok: false,
-      native: false,
-      error: String(err?.message ?? err),
-    }));
+  // What an error says to the user. In Chrome, a page that was open while the extension was
+  // updated keeps the old script, which cannot reach the rest of the extension any more.
+  const wordsFor = (err) =>
+    /context invalidated/i.test(err?.message) ? 'Tracklister was updated. Reload this page to go on.' : String(err?.message ?? err);
+
+  const askApp = async (msg) => {
+    try {
+      return await ext.runtime.sendMessage(msg);
+    } catch (err) {
+      return { ok: false, native: false, error: wordsFor(err) };
+    }
+  };
+  const nativeIdentify = (payload) => askApp({ type: 'identify', ...payload });
+
+  // Why the app cannot be asked about anything, or null if it can. This is asked first: on
+  // YouTube it can take a minute until there is any audio to ask about.
+  async function appTrouble() {
+    const res = await askApp({ type: 'hello' });
+    return res?.ok ? null : res?.error || 'The native app did not answer.';
+  }
 
   // Asks about the slice that starts with one segment. `extra` says what to ask.
   async function identifySlice(pl, segIdx, extra) {
@@ -1034,7 +1053,7 @@
       const slice = await pl.slice(segIdx);
       return await nativeIdentify({ ...slice, window: CFG.window, ...extra });
     } catch (err) {
-      return { ok: false, fatal: true, error: String(err?.message ?? err) };
+      return { ok: false, fatal: true, error: wordsFor(err) };
     }
   }
 
@@ -1147,8 +1166,31 @@
       await Promise.all(Array.from({ length: CFG.concurrency }, measure));
     };
 
+    // What the panel shows when the scan cannot go on.
+    const showInterrupted = (entries, reason) => {
+      if (entries.length) ui.setStatus(`${entries.length} tracks · interrupted: ${reason}`, { whole: true });
+      else {
+        ui.showMessage(reason, true);
+        ui.setStatus('failed');
+      }
+      ui.setActions([
+        { label: 'Continue', primary: true, onClick: () => scan(track) },
+        { label: 'Start over', onClick: () => scan(track, { force: true }) },
+      ]);
+    };
+
     try {
       if (force) {
+        // The saved list is only given up when there can be a new one. Where there is none,
+        // the reason takes its place.
+        const trouble = await appTrouble();
+        const saved = trouble && (await ext.storage.local.get(cacheKey))[cacheKey]?.samples;
+        if (!alive()) return;
+        if (trouble) {
+          if (songsHeard(saved ?? []).length) ui.setStatus(trouble, { whole: true });
+          else showInterrupted([], trouble);
+          return;
+        }
         await ext.storage.local.remove(cacheKey);
       } else {
         const cached = (await ext.storage.local.get(cacheKey))[cacheKey];
@@ -1185,6 +1227,13 @@
       } else {
         ui.showMessage('Locating the audio stream…');
         ui.setStatus('starting…', { busy: true });
+      }
+
+      const trouble = force ? null : await appTrouble();
+      if (!alive()) return;
+      if (trouble) {
+        showInterrupted(songsHeard(samples), trouble);
+        return;
       }
 
       let pl = await site.openAudio(track);
@@ -1527,12 +1576,7 @@
       findCovers();
       if (complete) findTempos().catch(() => {});
       if (fatal) {
-        if (!entries.length) ui.showMessage(fatal, true);
-        ui.setStatus(entries.length ? `${entries.length} tracks · interrupted: ${fatal}` : 'failed');
-        ui.setActions([
-          { label: 'Continue', primary: true, onClick: () => scan(track) },
-          { label: 'Start over', onClick: () => scan(track, { force: true }) },
-        ]);
+        showInterrupted(entries, fatal);
         return;
       }
       if (!complete) {
@@ -1545,7 +1589,7 @@
       if (stopped) return;
       if (samples.length) await saveNow();
       if (!alive()) return;
-      ui.showMessage(String(err?.message ?? err), true);
+      ui.showMessage(wordsFor(err), true);
       ui.setStatus('failed');
       ui.setActions([{ label: 'Try again', primary: true, onClick: () => scan(track) }]);
     }
@@ -1570,7 +1614,7 @@
     const show = (note = '') => {
       const list = entries();
       ui.showEntries(list, () => {}, 'Listening… songs are listed as they play.', { timeOf: clockTime, live: true });
-      ui.setStatus(`${note ? '' : 'live · '}${list.length} tracks${note && ` · ${note}`}`, { busy: !note });
+      ui.setStatus(`${note ? '' : 'live · '}${list.length} tracks${note && ` · ${note}`}`, { busy: !note, whole: !!note });
       ui.setActions(list.length ? [copyAction(entries, clockTime)] : []);
     };
     const findCovers = coverFinder(samples, alive, () => show(), save);
@@ -1582,6 +1626,9 @@
       if (Array.isArray(cached?.samples)) samples.push(...cached.samples.filter((s) => s.time > since));
       show();
       findCovers();
+      const trouble = await appTrouble();
+      if (!alive()) return;
+      if (trouble) throw new Error(trouble);
 
       let failures = 0;
       let quiet = 0;
@@ -1636,7 +1683,7 @@
     } catch (err) {
       if (!alive()) return;
       nowPlaying = null;
-      const message = String(err?.message ?? err);
+      const message = wordsFor(err);
       const list = entries();
       if (list.length) show(`interrupted: ${message}`);
       else {

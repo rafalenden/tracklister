@@ -49,6 +49,19 @@ final class TrackIdentifierTests: XCTestCase {
         }
     }
 
+    func testOnlyOldLeftoversAreRemoved() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (name, age) in [("tracklister-old.mp4", 7200.0), ("tracklister-new.mp4", 60), ("other.mp4", 7200)] {
+            let file = folder.appending(path: name)
+            try Data().write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: file.path)
+        }
+        TrackIdentifier.removeLeftovers(in: folder)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["other.mp4", "tracklister-new.mp4"])
+    }
+
     func testNumbersInMessagesAreKeptInRange() {
         // More samples than fit into memory, or into a number, would end the app.
         XCTAssertEqual(TrackIdentifier.number(1e300, in: 0...60), 60)

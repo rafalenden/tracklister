@@ -18,13 +18,14 @@ const song = (artist = 'A', title = 'One', from = 0) => ({ ok: true, match: { ar
 const guess = (artist, title) => ({ ok: true, match: { artist, title, matchOffset: 0 } });
 
 // Loads the script with its panel replaced by a recorder and scans `track`.
-async function setup({ identify = async () => song(), stored = {}, uploads = [], set = track, covers = async () => [] } = {}) {
+async function setup({ identify = async () => song(), app = async () => ({ ok: true }), stored = {}, uploads = [], set = track, covers = async () => [] } = {}) {
   const storage = fakeStorage(stored);
   const sent = [];
   let resolved = 0;
   const api = await loadContent({
     storage,
     sendMessage: async (msg) => {
+      if (msg.type === 'hello') return app();
       sent.push(msg);
       const { from, ...answer } = await identify(msg, sent.length);
       return from === undefined ? answer : { ...answer, match: { ...answer.match, matchOffset: placeOf(msg) - from } };
@@ -433,6 +434,63 @@ describe('scanning', () => {
     assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy tracklist']);
     assert.equal(s.storage.data[KEY].complete, false);
     assert.equal(s.storage.data[KEY].samples.length, 39);
+  });
+
+  describe('without the app', () => {
+    const app = async () => ({ ok: false, native: false, error: 'The app did not answer.' });
+    const samples = [10, 40].map((time) => ({ time, match: { ...song().match, matchOffset: time }, bpm: 124 }));
+
+    test('that is said before any audio is looked for', async () => {
+      const s = await setup({ app });
+      await s.api.scan(track);
+      assert.deepEqual(s.panel.message, { text: 'The app did not answer.', isError: true });
+      assert.deepEqual(s.labels(), ['Continue', 'Start over']);
+      assert.equal(s.playlists(), 0);
+    });
+
+    test('a saved list is shown all the same', async () => {
+      const s = await setup({ app, stored: { [KEY]: { v: 5, complete: true, samples } } });
+      await s.api.scan(track);
+      assert.equal(s.panel.status, '1 tracks (saved)');
+      assert.equal(s.panel.entries.length, 1);
+    });
+
+    test('a rescan leaves the saved list alone', async () => {
+      const s = await setup({ app, stored: { [KEY]: { v: 5, complete: true, samples } } });
+      await s.api.scan(track);
+      await s.api.scan(track, { force: true });
+      assert.equal(s.panel.status, 'The app did not answer.');
+      assert.equal(s.panel.entries.length, 1);
+      assert.deepEqual(s.labels(), ['Copy tracklist', 'Rescan']);
+      assert.deepEqual(s.storage.data[KEY].samples, samples);
+    });
+
+    test('starting over with no list to keep says it once, in its place', async () => {
+      const s = await setup({ app });
+      await s.api.scan(track);
+      await s.api.scan(track, { force: true });
+      assert.deepEqual(s.panel.message, { text: 'The app did not answer.', isError: true });
+      assert.equal(s.panel.status, 'failed');
+      assert.deepEqual(s.labels(), ['Continue', 'Start over']);
+    });
+
+    test('a scan that was interrupted keeps what it had', async () => {
+      const s = await setup({ app, stored: { [KEY]: { v: 5, complete: false, samples } } });
+      await s.api.scan(track);
+      assert.equal(s.panel.status, '1 tracks · interrupted: The app did not answer.');
+      assert.equal(s.panel.entries.length, 1);
+      assert.equal(s.storage.data[KEY].samples.length, 2);
+    });
+  });
+
+  test('a page from before an update of the extension says to reload it', async () => {
+    const s = await setup({
+      app: () => {
+        throw new Error('Extension context invalidated.');
+      },
+    });
+    await s.api.scan(track);
+    assert.deepEqual(s.panel.message, { text: 'Tracklister was updated. Reload this page to go on.', isError: true });
   });
 
   test('a missing native app ends the scan with its error', async () => {

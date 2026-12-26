@@ -8,7 +8,6 @@
 import Cocoa
 import SwiftUI
 
-@main
 class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let model = ScanModel()
@@ -27,6 +26,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         // Opens where and as large as it was left.
         window.setFrameAutosaveName("Tracklister")
+        connectBrowsers()
+    }
+
+    /// Someone whose browser asked them to open the app may have had it open already.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        connectBrowsers()
+    }
+
+    private func connectBrowsers() {
+        #if BROWSER_SUPPORT
+        Task.detached(priority: .utility) { BrowserLinks().connect() }
+        #endif
     }
 
     /// A file dropped on the app's icon, or opened with it from the Finder.

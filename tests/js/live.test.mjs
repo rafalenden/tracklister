@@ -12,7 +12,7 @@ const HEARD = [song('One', 10), song('One', 40), song('Two', 5), song('Two', 35)
 // Loads the script for YouTube with its panel replaced by a recorder, and listens to a
 // stream of which `pieces` are heard before it ends. A piece that is null is a moment
 // with nothing new.
-async function setup({ pieces = HEARD.length, identify = async (_msg, n) => HEARD[n - 1], stored = {}, recordings = [], onHear = () => {} } = {}) {
+async function setup({ app = async () => ({ ok: true }), pieces = HEARD.length, identify = async (_msg, n) => HEARD[n - 1], stored = {}, recordings = [], onHear = () => {} } = {}) {
   const storage = fakeStorage(stored);
   const sent = [];
   const window = { addEventListener() {}, removeEventListener() {}, postMessage() {} };
@@ -21,6 +21,7 @@ async function setup({ pieces = HEARD.length, identify = async (_msg, n) => HEAR
     window,
     storage,
     sendMessage: async (msg) => {
+      if (msg.type === 'hello') return app();
       sent.push(msg);
       return identify(msg, sent.length);
     },
@@ -131,6 +132,14 @@ describe('a live stream', () => {
     await s.api.listen(track);
     assert.equal(s.looked(), s.api.CFG.recordingTries);
     assert.equal(s.statuses.at(-1), '2 tracks · stream ended');
+  });
+
+  test('says at once when the app is missing', async () => {
+    const s = await setup({ app: async () => ({ ok: false, native: false, error: 'No app.' }) });
+    await s.api.listen(track);
+    assert.deepEqual(s.panel.message, { text: 'No app.', isError: true });
+    assert.equal(s.asked(), 0);
+    assert.deepEqual(s.labels(), ['Try again']);
   });
 
   test('says when the app does not answer, and can be tried again', async () => {

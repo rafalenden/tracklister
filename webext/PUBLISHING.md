@@ -1,0 +1,55 @@
+# The extension in Chrome and Firefox
+
+Safari gets the extension with the app. The other browsers use the same files with a manifest of their own, which `npm run extensions` makes from `manifest.json`. It writes to `build/extensions`:
+
+- `chrome` and `firefox`, to load while working on it
+- `tracklister-chrome-<version>.zip` and `tracklister-firefox-<version>.zip`, to upload
+
+## Trying it out
+
+1. Run `npm run extensions`, and build and open the app. Each time it is opened, it tells every browser on this Mac where it is. Of several copies, the one opened last is used.
+2. Load the extension:
+   - **Chrome, Edge, Brave and others:** open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose `build/extensions/chrome`.
+   - **Firefox:** open `about:debugging`, click **This Firefox**, then **Load Temporary Add-on**, and choose `build/extensions/firefox/manifest.json`. It is gone after a restart.
+
+After a change, run `npm run extensions` again, reload the extension, and then the pages that are open.
+
+## Before the first release
+
+- The app has to be available outside the Mac App Store, signed with a Developer ID and notarised, as the App Store version goes without browser support. **Check first that ShazamKit still answers in that build.** So far it was only seen with a development build.
+- The link in `setup.html` has to lead to where that app can be downloaded.
+- The privacy policy has to cover the extension: it gives the audio of the page to the app, and the app sends Shazam a fingerprint of it. The extension also sends the artist and title of songs that have no cover to Apple's iTunes search, to find one.
+
+## Chrome Web Store
+
+1. Upload the zip as a new item, without publishing it.
+2. The store now shows an id and, under **Package > View public key**, a key. Put the key in `CHROME_KEY` in `scripts/extensions.mjs`, and the id in `chromeExtension` in `Browsers.swift`. A test checks that they belong together.
+3. Release the app with that id. Until people have it, the extension from the store cannot reach their app.
+4. Fill in the listing and submit it.
+
+Once it is there, the app can also add it to Chrome by itself, so that people only have to confirm it there. For that it writes `{ "external_update_url": "https://clients2.google.com/service/update2/crx" }` to `~/Library/Application Support/Google/Chrome/External Extensions/<id>.json`, which then has to be in the entitlements. Google [describes this](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). It is not built yet, and does not work with a `.crx` file of our own: Chrome on the Mac keeps those turned off.
+
+Edge, Brave, Arc and Vivaldi can install it from the store too. On the Mac, Brave and Opera look for the app in Chrome's folder, so the app writes its file there for them too.
+
+| Field | Answer |
+|---|---|
+| Single purpose | Shows the tracklist of a DJ set on its SoundCloud or YouTube page |
+| `nativeMessaging` | The Tracklister app for Mac recognises the songs. The extension sends it the audio of the page and gets the names back |
+| `storage`, `unlimitedStorage` | Keeps finished tracklists and settings on the computer. A list can take over 100 KB |
+| `soundcloud.com`, `www.youtube.com` | The only pages it works on: it finds the audio of the set there and shows the list |
+| Remote code | No |
+| Data | Website content: the audio, given to the app, and a fingerprint of it, sent to Apple's Shazam. For songs without a cover, artist and title are sent to Apple's iTunes search. Not sold, and used for nothing else |
+| Test instructions | Needs a Mac. Where to get the app, to open it once from the Applications folder, and a set to open |
+
+It also needs a screenshot of 1280 × 800 and the address of the privacy policy.
+
+## Firefox
+
+1. Upload the zip at addons.mozilla.org, listed or for your own site. The id stays `tracklister@enden.com`. The scripts are as we wrote them, so no separate source code is needed.
+2. Give the reviewers the same test instructions.
+
+The manifest already declares what leaves the browser (`websiteContent`), as Mozilla counts what an app is given. It needs Firefox 140, the first version that asks the user about that.
+
+## Every release
+
+Raise `version` in `manifest.json`, and `MARKETING_VERSION` of the app and its Safari extension in the Xcode project: the stores refuse a version they have already seen. If the extension needs something that older apps do not do, raise `version` in `ExtensionMessages.swift` as well and send it with those messages, so that older apps ask to be updated.

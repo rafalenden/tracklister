@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up Tracklister</title>
+  <link rel="icon" href="images/icon-48.png">
+  <style>
+    :root { color-scheme: light dark; --text: #1d1d1f; --soft: #6e6e73; --card: #fff; --page: #f5f5f7; --line: #d2d2d7; }
+    @media (prefers-color-scheme: dark) { :root { --text: #f5f5f7; --soft: #a1a1a6; --card: #1d1d1f; --page: #000; --line: #424245; } }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+    main { box-sizing: border-box; width: min(520px, 100% - 32px); margin: 32px 0; padding: 40px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+    img { display: block; width: 72px; height: 72px; }
+    h1 { margin: 20px 0 8px; font-size: 26px; line-height: 1.2; }
+    p, ol { margin: 0 0 16px; }
+    ol { padding-left: 22px; }
+    li { margin-bottom: 10px; }
+    a { color: #06c; }
+    @media (prefers-color-scheme: dark) { a { color: #2997ff; } }
+    .note { margin: 24px 0 0; color: var(--soft); font-size: 14px; }
+    /* Only the part that applies is shown. */
+    section { display: none; }
+    body[data-state="looking"] .looking, body[data-state="ready"] .ready, body[data-state="missing"] .missing, body[data-state="elsewhere"] .elsewhere { display: block; }
+  </style>
+</head>
+<body data-state="looking">
+  <main aria-live="polite">
+    <img src="images/icon-256.png" alt="">
+    <section class="looking">
+      <h1>Looking for the Tracklister app…</h1>
+    </section>
+    <section class="ready">
+      <h1>Tracklister is ready</h1>
+      <p>Open a DJ set on <a href="https://soundcloud.com/">SoundCloud</a> or <a href="https://www.youtube.com/">YouTube</a>. Its tracklist appears on the page, over the cover or next to the video.</p>
+      <p>Pages that were open already have to be reloaded first.</p>
+    </section>
+    <section class="missing">
+      <h1>One more step: the Mac app</h1>
+      <p>The Tracklister app recognises the songs, so the extension needs it on this Mac.</p>
+      <ol>
+        <li><a href="https://enden.com/projects/tracklister" target="_blank" rel="noopener">Get the Tracklister app</a> and move it to your Applications folder.</li>
+        <li>Open it from there once. It connects itself with your browsers.</li>
+      </ol>
+      <p>Nothing happens? The version from the Mac App Store only scans files. Get the app from the link above: it works with Chrome, Firefox, Edge, Brave, Arc, Vivaldi and Opera.</p>
+      <p class="note">This page changes by itself once the app answers.</p>
+    </section>
+    <section class="elsewhere">
+      <h1>Tracklister needs a Mac</h1>
+      <p>Its app recognises the songs, and there is no version of it for this computer yet.</p>
+    </section>
+  </main>
+  <script src="setup.js"></script>
+</body>
+</html>

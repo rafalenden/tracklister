@@ -191,7 +191,8 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, wordsOf, saved }) => {
   })();
 
   function toBase64(buffer) {
-    const bytes = new Uint8Array(buffer);
+    // What comes from the page has to be copied before Firefox lets it be read.
+    const bytes = new Uint8Array(structuredClone(buffer));
     let text = '';
     for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return btoa(text);

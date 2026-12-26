@@ -57,10 +57,10 @@ describe('soundcloud-page.js', () => {
   });
 });
 
-describe('background.js', () => {
+describe('background.js in Safari', () => {
   function setup(sendNativeMessage) {
     let listener;
-    const runtime = { onMessage: { addListener: (fn) => (listener = fn) }, sendNativeMessage };
+    const runtime = { getURL: (path) => `safari-web-extension://1/${path}`, onMessage: { addListener: (fn) => (listener = fn) }, sendNativeMessage };
     run(readWebext('background.js'), { globalThis: { browser: { runtime } } });
     return listener;
   }

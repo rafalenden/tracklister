@@ -172,10 +172,23 @@ nonisolated enum TrackIdentifier {
 
     // MARK: - Decode
 
+    private static let filePrefix = "tracklister-"
+
+    /// Deletes slices that were left behind by a process that was ended while it
+    /// decoded them. Newer ones may be in use by another one.
+    static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory, olderThan age: TimeInterval = 3600) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.lastPathComponent.hasPrefix(filePrefix) {
+            guard let changed = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  -changed.timeIntervalSinceNow > age else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     /// Decodes `duration` seconds of mono PCM starting `skip` seconds into the data.
     private static func decode(_ data: Data, fileExtension: String, skip: Double, duration: Double) async throws -> [Float] {
         let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tracklister-\(UUID().uuidString)")
+            .appendingPathComponent(filePrefix + UUID().uuidString)
             .appendingPathExtension(fileExtension)
         try data.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
