@@ -216,9 +216,11 @@
       return buffer;
     };
   }
+  let lastLoaded = 0; // when the player was last given anything, picture or sound
   const { appendBuffer, abort, changeType } = SourceBuffer.prototype;
   SourceBuffer.prototype.appendBuffer = function (data) {
     const result = appendBuffer.call(this, data);
+    lastLoaded = Date.now();
     const tape = tapes.get(this);
     if (tape && !tape.unreadable) {
       try {
@@ -323,9 +325,26 @@
     return null;
   }
 
+  // The first second from `from` on that has not been recorded yet.
+  function firstMissing(from, length) {
+    let missing = from;
+    for (const recording of recordings) {
+      if (!(Math.abs(recording.length - length) <= 3)) continue;
+      const parts = [...recording.parts].sort((a, b) => a.start - b.start);
+      missing = Math.max(missing, parts.reduce((until, p) => (p.start <= until + 0.1 ? Math.max(until, p.end) : until), from));
+    }
+    return missing;
+  }
+
   // An ad that comes first cannot start, as nothing plays here. YouTube's player gives
   // up on it after some 10 seconds, and there can be a few in a row.
   const PATIENCE = 60000;
+
+  // How long the player may be quiet, in ms, before it is asked again. After many jumps in
+  // a row it can stop loading for good. Jumps do not help then, so from the third time on
+  // the video is started anew. That throws away what is on its way, so a slow connection
+  // is given more time every time.
+  const PAUSES = [0, 3000, 3000, 9000, 27000];
 
   // What the audio is waiting for: the player, an ad, or the audio itself. The page
   // around the frame is told when that changes, so that it can say so.
@@ -339,7 +358,9 @@
   async function load({ video, from, to, length }) {
     let deadline = 0;
     let stage = null;
-    let asked = 0;
+    let tries = 0; // how often the player was asked
+    let since = 0; // when it was asked last, or did something
+    let reached = from; // how far the audio went then
     for (;;) {
       const found = recorded(from, to, length);
       if (found) return found;
@@ -347,14 +368,24 @@
       const ready = there && !player().classList.contains('ad-showing');
       const now = !there ? 'player' : ready ? 'audio' : 'ad';
       wait(now);
+      // A tab that was opened in the background may load nothing until it is looked at.
+      const unseen = document.hidden && !recordings.length;
       // The patience is for each of them: the player, the ads and the audio.
-      if (now !== stage) deadline = Date.now() + PATIENCE;
+      if (now !== stage || unseen) deadline = Date.now() + PATIENCE;
       stage = now;
       if (Date.now() > deadline) throw new Error(there ? 'YouTube’s player did not load the audio.' : 'YouTube’s player did not load.');
-      // Asked again now and then, as the player ignores it while it starts up.
-      if (ready && Date.now() - asked > 4000) {
-        player().seekTo(Math.max(0, asked ? from - 0.5 : from), true);
-        asked = Date.now();
+      // Only the time counts in which the player could load the audio and did not.
+      if (tries) since = !ready || unseen ? Date.now() : Math.max(since, lastLoaded);
+      if (ready && !unseen && Date.now() - since > PAUSES[tries]) {
+        // Straight to what is missing: while it has some seconds to go on with, a paused
+        // player loads nothing more.
+        const missing = firstMissing(from, length);
+        // It has got further, so it still does what it is told.
+        if (missing > reached) [tries, reached] = [Math.min(tries, 1), missing];
+        if (tries < 2) player().seekTo(missing, true);
+        else player().loadVideoById({ videoId: video, startSeconds: missing });
+        tries += 1;
+        since = Date.now();
       }
       await sleep(50);
     }

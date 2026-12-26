@@ -29,8 +29,9 @@ const fragment = (start, mark = start, number = 1) => [
 ];
 
 // youtube-page.js in its hidden frame, with a pretend player.
-function hiddenFrame({ length = 100, loads } = {}) {
+function hiddenFrame({ length = 100, loads, restarts } = {}) {
   let receive;
+  let clock = 1e6; // goes on with every wait, so that waiting takes no time here
   const replies = [];
   const said = []; // what it tells unasked: that it is there, and what it waits for
   const parent = { postMessage: (msg) => (msg.tracklister === 'audio' ? replies : said).push(msg) };
@@ -59,7 +60,7 @@ function hiddenFrame({ length = 100, loads } = {}) {
   }
   window.MediaSource = MediaSource;
   const seeks = [];
-  const state = { ad: false };
+  const state = { ad: false, hidden: false };
   const player = {
     classList: { contains: (name) => name === 'ad-showing' && state.ad },
     getPlayerResponse: () => ({ videoDetails: { videoId: 'abc', lengthSeconds: String(length) } }),
@@ -67,18 +68,23 @@ function hiddenFrame({ length = 100, loads } = {}) {
       seeks.push(sec);
       loads?.(sec);
     },
+    loadVideoById: (what) => restarts(what),
   };
   run(readWebext('youtube-page.js'), {
     window,
     HTMLMediaElement,
     SourceBuffer,
     location: { origin: ORIGIN },
-    document: { querySelector: () => player },
-    setTimeout: (fn) => setTimeout(fn, 0),
+    document: { querySelector: () => player, get hidden() { return state.hidden; } },
+    setTimeout: (fn, ms = 0) => {
+      clock += ms;
+      return setTimeout(fn, 0);
+    },
+    Date: { now: () => clock },
   });
-  const ask = async (from, to, event = {}) => {
+  const ask = async (from, to, event = {}, rounds = 50) => {
     receive({ source: parent, origin: ORIGIN, data: { tracklister: 'audio?', id: 'x', video: 'abc', from, to, length }, ...event });
-    for (let i = 0; i < 50 && !replies.length; i++) await pause();
+    for (let i = 0; i < rounds && !replies.length; i++) await pause();
     return replies.pop();
   };
   return { HTMLMediaElement, MediaSource, state, seeks, ask, said };
@@ -114,6 +120,107 @@ describe('the hidden player', () => {
     buffer = new MediaSource(100).addSourceBuffer(AAC);
     buffer.appendBuffer(new Uint8Array(initOf()));
     assert.equal((await ask(50, 66)).start, 50);
+    assert.deepEqual(seeks, [50]);
+  });
+
+  test('only what is still missing is asked for', async () => {
+    let buffer;
+    const { MediaSource, ask, seeks } = hiddenFrame({ loads: () => buffer.appendBuffer(new Uint8Array(fragment(60)).buffer) });
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    buffer.appendBuffer(new Uint8Array([...initOf(), ...fragment(50)]));
+    assert.equal((await ask(52, 68)).start, 50);
+    assert.deepEqual(seeks, [60]);
+  });
+
+  test('a player that no longer loads anything is started anew', async () => {
+    let buffer;
+    const started = [];
+    const { MediaSource, ask, seeks } = hiddenFrame({
+      restarts: (what) => {
+        started.push(what);
+        buffer.appendBuffer(new Uint8Array([...fragment(50), ...fragment(60)]).buffer);
+      },
+    });
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    buffer.appendBuffer(new Uint8Array(initOf()));
+    assert.equal((await ask(50, 66, {}, 400)).start, 50);
+    assert.deepEqual(seeks, [50, 50]);
+    assert.deepEqual(started, [{ videoId: 'abc', startSeconds: 50 }]);
+  });
+
+  // Has the player show an ad, or not, for a number of looks at it, which are 50 ms apart.
+  const during = (state, looks, ad, then) => {
+    let left = looks;
+    const look = () => {
+      if (left-- > 0) return ad;
+      then?.();
+      then = null;
+      return false;
+    };
+    Object.defineProperty(state, 'ad', { configurable: true, get: look });
+  };
+
+  test('a player that was started anew gets the time that it needs', async () => {
+    let buffer;
+    const started = [];
+    const { MediaSource, ask, state } = hiddenFrame({
+      restarts: (what) => {
+        started.push(what);
+        // Six seconds until the audio is there.
+        during(state, 120, false, () => buffer.appendBuffer(new Uint8Array([...fragment(50), ...fragment(60)]).buffer));
+      },
+    });
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    buffer.appendBuffer(new Uint8Array(initOf()));
+    assert.equal((await ask(50, 66, {}, 2000))?.start, 50);
+    assert.equal(started.length, 1);
+  });
+
+  test('an ad that comes with a new start is waited for, and does not bring another start', async () => {
+    let buffer;
+    const started = [];
+    const { MediaSource, ask, state } = hiddenFrame({
+      loads: () => started.length && buffer.appendBuffer(new Uint8Array([...fragment(50), ...fragment(60)]).buffer),
+      restarts: (what) => {
+        started.push(what);
+        during(state, 200, true); // ten seconds
+      },
+    });
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    buffer.appendBuffer(new Uint8Array(initOf()));
+    // The audio comes once the ad has passed, as the player goes on with what it was told.
+    during(state, 0, false);
+    const answer = ask(50, 66, {}, 6000);
+    for (let i = 0; i < 6000 && !started.length; i++) await pause();
+    during(state, 200, true, () => buffer.appendBuffer(new Uint8Array([...fragment(50), ...fragment(60)]).buffer));
+    assert.equal((await answer)?.start, 50);
+    assert.equal(started.length, 1);
+  });
+
+  test('a video that never loads is given up, also when it is started anew', async () => {
+    const started = [];
+    const { ask, state } = hiddenFrame({
+      restarts: (what) => {
+        started.push(what);
+        during(state, 200, true); // an ad every time
+      },
+    });
+    assert.match((await ask(50, 66, {}, 8000))?.error ?? 'still waiting', /did not load the audio/);
+    assert.equal(started.length, 3);
+  });
+
+  test('a tab that was opened in the background waits until it is looked at', async () => {
+    let buffer;
+    const { MediaSource, ask, seeks, state } = hiddenFrame({
+      loads: () => buffer.appendBuffer(new Uint8Array([...initOf(), ...fragment(50), ...fragment(60)]).buffer),
+    });
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    state.hidden = true;
+    // Several minutes, far beyond its patience.
+    assert.equal(await ask(50, 66, {}, 4000), undefined);
+    assert.deepEqual(seeks, []);
+    state.hidden = false;
+    await pause(5);
     assert.deepEqual(seeks, [50]);
   });
 
