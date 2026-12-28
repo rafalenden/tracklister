@@ -641,7 +641,11 @@
           if (!going()) return;
           const entries = songsHeard(samples);
           const entryOf = (x) => entries.find((e) => isListedAs(x, e.match));
-          if (entryOf(song)) continue;
+          const known = entryOf(song);
+          if (known) {
+            for (const s of known.samples) s.listed = true;
+            continue;
+          }
           ui.setStatus(`finding missing songs ${n + 1}/${listed.length}`, { busy: true, progress: 1 });
           // It plays somewhere between the songs listed around it, and may
           // go on for a while underneath the next one.
@@ -731,12 +735,15 @@
       // or, if there is none, by asking Shazam with the louder song held back.
       // This is a bonus too.
       const findStarts = async () => {
-        const late = songsHeard(samples).filter((e) => e.sure && e.first - courseOf(e.samples).begin > CFG.lead);
+        // Also of a song that is uncertain although it was named a few times: heard in its own
+        // upload, it is certain.
+        const settled = (e) => e?.sure || e?.hits > 2;
+        const late = songsHeard(samples).filter((e) => settled(e) && e.first - courseOf(e.samples).begin > CFG.lead);
         let n = 0;
         const showCount = () => ui.setStatus(`validating timestamps ${n}/${late.length}`, { busy: true, progress: 1 });
         const findStart = async ({ key }) => {
           const entry = songsHeard(samples).find((e) => e.key === key);
-          if (!entry?.sure) return;
+          if (!settled(entry)) return;
           const { begin, speed } = courseOf(entry.samples);
           if (entry.first - begin <= CFG.lead) return;
           const onCourse = (time, match) => Math.abs(match.matchOffset - (time - begin) * speed) <= 3;

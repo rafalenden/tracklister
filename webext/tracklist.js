@@ -181,11 +181,12 @@ globalThis.tracklisterRules = (CFG) => {
           // after it: almost always a wrong guess.
           !entries.some((o) => o.hits > 1 && o !== e && o.first < e.first && o.last > e.last))
     );
-    // Guesses in the middle of a song can make two entries of it. With those left out, the
-    // two are next to each other, and are one again if no more than a blend is between them.
+    // Guesses in the middle of a song can make two entries of it, and so can another song that
+    // Shazam names in turns with it. They are one again if no more than a blend is between them.
     for (let i = kept.length - 1; i > 0; i--) {
-      const [a, b] = [kept[i - 1], kept[i]];
-      if (a.key !== b.key || b.first - a.last > CFG.blend) continue;
+      const b = kept[i];
+      const a = kept.slice(0, i).findLast((e) => e.key === b.key);
+      if (!a || b.first - a.last > CFG.blend) continue;
       a.samples = [...a.samples, ...b.samples].sort((x, y) => x.time - y.time);
       a.hits += b.hits;
       a.first = Math.min(a.first, b.first);
@@ -223,8 +224,16 @@ globalThis.tracklisterRules = (CFG) => {
   function songsHeard(samples) {
     const entries = groupSamples(samples);
     const sure = entries.filter((e) => e.sure).length;
-    if (entries.length - sure <= sure * CFG.guesses) return tracksFromGroups(entries);
-    return buildTracklist(entries.filter((e) => e.playsOn || e.samples.some((s) => s.listed)).flatMap((e) => e.samples));
+    const believed = (e) => e.playsOn || e.samples.some((s) => s.listed);
+    if (entries.length - sure > sure * CFG.guesses) return buildTracklist(entries.filter(believed).flatMap((e) => e.samples));
+    const tracks = tracksFromGroups(entries);
+    // A DJ plays songs, and those play on. One that Shazam names time and again without that is
+    // mostly the song it takes for another one with a similar sound. Which one that is changes
+    // with the slightest difference in the audio, as between two uploads of a set, so it stays
+    // uncertain. Where most songs do not play on, it is a live act with loops of its own.
+    const certain = tracks.filter((e) => e.sure);
+    if (certain.filter(believed).length * 2 > certain.length) for (const e of tracks) e.sure = believed(e);
+    return tracks;
   }
 
   // ------------------------------------------------- tracklist in the text

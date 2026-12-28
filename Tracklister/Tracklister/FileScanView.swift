@@ -118,7 +118,7 @@ final class ScanModel {
                     pendingPreview = samples
                     return
                 }
-                tracks = FileScanner.tracklist(from: samples)
+                tracks = FileScanner.songsHeard(in: samples)
                 lastPreview = now
             }
 
@@ -187,7 +187,7 @@ final class ScanModel {
                     status = "\(count)/\(nearby.count) checks · \(tracks.count) tracks"
                 }
                 for (index, times) in zip(doubtful, checks) where !times.isEmpty { samples[index].checked = true }
-                tracks = FileScanner.tracklist(from: samples)
+                tracks = FileScanner.songsHeard(in: samples)
                 // Songs caught late may have been playing underneath the one before.
                 let late = FileScanner.lateSongs(in: samples)
                 if !late.isEmpty { status = "Validating timestamps 0/\(late.count)" }
@@ -211,7 +211,7 @@ final class ScanModel {
     func stop() {
         task?.cancel()
         task = nil
-        if let pendingPreview { tracks = FileScanner.tracklist(from: pendingPreview) }
+        if let pendingPreview { tracks = FileScanner.songsHeard(in: pendingPreview) }
         pendingPreview = nil
         isScanning = false
         status = "\(tracks.count) tracks (stopped early)"

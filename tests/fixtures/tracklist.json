@@ -289,14 +289,99 @@
         { "time": 40, "artist": "B", "title": "Two", "matchOffset": 0 },
         { "time": 70, "artist": "C", "title": "Three", "matchOffset": 0 },
         { "time": 100, "artist": "D", "title": "Four", "matchOffset": 0 },
-        { "time": 130, "artist": "A", "title": "One", "matchOffset": 0 }
+        { "time": 200, "artist": "A", "title": "One", "matchOffset": 0 }
       ],
       "expected": [
         { "artist": "A", "title": "One", "start": 10, "first": 10, "last": 10, "hits": 1, "sure": false },
         { "artist": "B", "title": "Two", "start": 40, "first": 40, "last": 40, "hits": 1, "sure": false },
         { "artist": "C", "title": "Three", "start": 70, "first": 70, "last": 70, "hits": 1, "sure": false },
         { "artist": "D", "title": "Four", "start": 100, "first": 100, "last": 100, "hits": 1, "sure": false },
-        { "artist": "A", "title": "One", "start": 130, "first": 130, "last": 130, "hits": 1, "sure": false }
+        { "artist": "A", "title": "One", "start": 200, "first": 200, "last": 200, "hits": 1, "sure": false }
+      ]
+    },
+    {
+      "name": "two songs that Shazam names in turns are listed once each",
+      "samples": [
+        { "time": 410, "artist": "A", "title": "One", "matchOffset": 122 },
+        { "time": 420, "artist": "A", "title": "One", "matchOffset": 126 },
+        { "time": 430, "artist": "A", "title": "One", "matchOffset": 126 },
+        { "time": 450, "artist": "A", "title": "Two", "matchOffset": 326 },
+        { "time": 480, "artist": "X", "title": "Guess 480", "matchOffset": 0, "checked": true },
+        { "time": 500, "artist": "A", "title": "Two", "matchOffset": 297 },
+        { "time": 510, "artist": "X", "title": "Guess 510", "matchOffset": 0, "checked": true },
+        { "time": 520, "artist": "A", "title": "One", "matchOffset": 116 },
+        { "time": 530, "artist": "A", "title": "Two", "matchOffset": 125 },
+        { "time": 540, "artist": "X", "title": "Guess 540", "matchOffset": 0, "checked": true },
+        { "time": 550, "artist": "A", "title": "One", "matchOffset": 70 },
+        { "time": 560, "artist": "A", "title": "Two", "matchOffset": 122 },
+        { "time": 570, "artist": "A", "title": "One", "matchOffset": 119 },
+        { "time": 580, "artist": "A", "title": "Two", "matchOffset": 297 },
+        { "time": 590, "artist": "A", "title": "Two", "matchOffset": 303 },
+        { "time": 600, "artist": "X", "title": "Guess 600", "matchOffset": 0, "checked": true },
+        { "time": 610, "artist": "X", "title": "Guess 610", "matchOffset": 0, "checked": true },
+        { "time": 640, "artist": "A", "title": "One", "matchOffset": 59 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 288, "first": 410, "last": 640, "hits": 7, "sure": true },
+        { "artist": "A", "title": "Two", "start": 430, "first": 450, "last": 590, "hits": 6, "sure": true }
+      ]
+    },
+    {
+      "name": "a song the DJ goes back to within a blend is listed once",
+      "samples": [
+        { "time": 10, "artist": "A", "title": "One", "matchOffset": 10 },
+        { "time": 40, "artist": "A", "title": "One", "matchOffset": 40 },
+        { "time": 70, "artist": "B", "title": "Two", "matchOffset": 0 },
+        { "time": 100, "artist": "B", "title": "Two", "matchOffset": 30 },
+        { "time": 130, "artist": "B", "title": "Two", "matchOffset": 60 },
+        { "time": 145, "artist": "X", "title": "Guess 145", "matchOffset": 0, "checked": true },
+        { "time": 150, "artist": "X", "title": "Guess 150", "matchOffset": 0, "checked": true },
+        { "time": 155, "artist": "X", "title": "Guess 155", "matchOffset": 0, "checked": true },
+        { "time": 160, "artist": "A", "title": "One", "matchOffset": 10 },
+        { "time": 190, "artist": "A", "title": "One", "matchOffset": 40 }
+      ],
+      "expected": [
+        { "artist": "A", "title": "One", "start": 0, "first": 10, "last": 190, "hits": 4, "sure": true },
+        { "artist": "B", "title": "Two", "start": 70, "first": 70, "last": 130, "hits": 3, "sure": true }
+      ]
+    }
+  ],
+  "heard": [
+    {
+      "name": "a song that never plays on is uncertain in a DJ set",
+      "samples": [
+        { "time": 0, "artist": "A", "title": "One", "matchOffset": 40 },
+        { "time": 30, "artist": "A", "title": "One", "matchOffset": 70 },
+        { "time": 60, "artist": "A", "title": "One", "matchOffset": 100 },
+        { "time": 600, "artist": "A", "title": "Two", "matchOffset": 40 },
+        { "time": 630, "artist": "A", "title": "Two", "matchOffset": 70 },
+        { "time": 660, "artist": "A", "title": "Two", "matchOffset": 100 },
+        { "time": 1800, "artist": "Asia 2001", "title": "Flirt Filter", "matchOffset": 88 },
+        { "time": 1830, "artist": "Asia 2001", "title": "Flirt Filter", "matchOffset": 82 },
+        { "time": 1860, "artist": "Asia 2001", "title": "Flirt Filter", "matchOffset": 258 },
+        { "time": 1890, "artist": "Asia 2001", "title": "Flirt Filter", "matchOffset": 83 }
+      ],
+      "expected": [
+        { "title": "One", "sure": true },
+        { "title": "Two", "sure": true },
+        { "title": "Flirt Filter", "sure": false }
+      ]
+    },
+    {
+      "name": "the loops of a live act are certain although they do not play on",
+      "samples": [
+        { "time": 660, "artist": "Stef Mendesidis", "title": "Cyberfox", "matchOffset": 37 },
+        { "time": 690, "artist": "Stef Mendesidis", "title": "Cyberfox", "matchOffset": 17 },
+        { "time": 720, "artist": "Stef Mendesidis", "title": "Cyberfox", "matchOffset": 18 },
+        { "time": 780, "artist": "Stef Mendesidis", "title": "Cyberfox", "matchOffset": 95 },
+        { "time": 2880, "artist": "Stef Mendesidis", "title": "Kinio", "matchOffset": 162 },
+        { "time": 2910, "artist": "Stef Mendesidis", "title": "Kinio", "matchOffset": 45 },
+        { "time": 2970, "artist": "Stef Mendesidis", "title": "Kinio", "matchOffset": 105 },
+        { "time": 3030, "artist": "Stef Mendesidis", "title": "Kinio", "matchOffset": 49 }
+      ],
+      "expected": [
+        { "title": "Cyberfox", "sure": true },
+        { "title": "Kinio", "sure": true }
       ]
     }
   ],

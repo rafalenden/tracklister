@@ -18,8 +18,10 @@ private struct Fixtures: Decodable {
     }
     struct Entry: Decodable, Equatable { var artist: String, title: String, start: Double, first: Double, last: Double, hits: Int, sure: Bool }
     struct Tracklist: Decodable { var name: String, samples: [Sample], expected: [Entry] }
+    struct Song: Decodable, Equatable { var title: String, sure: Bool }
+    struct Heard: Decodable { var name: String, samples: [Sample], expected: [Song] }
     struct Text: Decodable { var samples: [Sample], expected: String }
-    var timestamps: [Timestamp], tracklists: [Tracklist], text: Text
+    var timestamps: [Timestamp], tracklists: [Tracklist], heard: [Heard], text: Text
 
     static func load() throws -> Fixtures {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -48,6 +50,13 @@ final class FileScannerTests: XCTestCase {
             let got = FileScanner.tracklist(from: item.samples.map(\.match)).map {
                 Fixtures.Entry(artist: $0.artist, title: $0.title, start: $0.start, first: $0.first, last: $0.last, hits: $0.hits, sure: $0.sure)
             }
+            XCTAssertEqual(got, item.expected, item.name)
+        }
+    }
+
+    func testSongsHeard() throws {
+        for item in try Fixtures.load().heard {
+            let got = FileScanner.songsHeard(in: item.samples.map(\.match)).map { Fixtures.Song(title: $0.title, sure: $0.sure) }
             XCTAssertEqual(got, item.expected, item.name)
         }
     }
@@ -90,7 +99,7 @@ final class FileScannerTests: XCTestCase {
 
     func testSongListedTwiceHasDistinctIDs() {
         let samples = ["A", "B", "C", "D", "A"].enumerated().map { index, name in
-            SampleMatch(time: Double(index) * 30, title: name, artist: name, matchOffset: 0)
+            SampleMatch(time: Double(index) * 60, title: name, artist: name, matchOffset: 0)
         }
         let ids = FileScanner.tracklist(from: samples).map(\.id)
         XCTAssertEqual(ids.count, 5)

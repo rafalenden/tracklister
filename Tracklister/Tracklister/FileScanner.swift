@@ -47,6 +47,8 @@ nonisolated struct DetectedTrack: Identifiable, Equatable, Sendable {
     var hits: Int
     /// Backed up by several samples; otherwise it may be a wrong guess.
     var sure = false
+    /// Whether samples of it move through the song in step with the file.
+    var playsOn = false
     var title: String
     var artist: String
     var appleMusicURL: URL?
@@ -294,7 +296,8 @@ nonisolated enum FileScanner {
         }
         for index in entries.indices {
             let own = entries[index].samples
-            entries[index].track.sure = own.count > 2 || own.contains { a in own.contains { inStep(a, $0) } }
+            entries[index].track.playsOn = own.contains { a in own.contains { inStep(a, $0) } }
+            entries[index].track.sure = entries[index].track.playsOn || own.count > 2
             entries[index].track.tempo = tempo(of: own)
         }
         var kept = entries.filter { entry in
@@ -308,21 +311,24 @@ nonisolated enum FileScanner {
                     && $0.track.first < entry.track.first && $0.track.last > entry.track.last
             }
         }
-        // Removing stray guesses can leave adjacent pieces of the same song.
-        // Match the extension's blend window, including when a DJ jumped back.
+        // Guesses in the middle of a song can make two entries of it, and so can
+        // another song that Shazam names in turns with it. They are one again if
+        // no more than a blend is between them.
         for i in kept.indices.dropFirst().reversed() {
             let next = kept[i]
-            guard kept[i - 1].key == next.key, next.track.first - kept[i - 1].track.last <= blend else { continue }
-            var merged = kept[i - 1]
+            guard let earlier = kept[..<i].lastIndex(where: { $0.key == next.key }),
+                  next.track.first - kept[earlier].track.last <= blend else { continue }
+            var merged = kept[earlier]
             merged.samples = (merged.samples + next.samples).sorted { $0.time < $1.time }
             merged.track.first = min(merged.track.first, next.track.first)
             merged.track.last = max(merged.track.last, next.track.last)
             merged.track.hits = merged.samples.count
-            merged.track.sure = merged.track.sure || next.track.sure || merged.track.hits > 2
+            merged.track.playsOn = merged.track.playsOn || next.track.playsOn
+            merged.track.sure = merged.track.playsOn || merged.track.hits > 2
             merged.track.artworkURL = merged.track.artworkURL ?? next.track.artworkURL
             merged.track.appleMusicURL = merged.track.appleMusicURL ?? next.track.appleMusicURL
             merged.track.tempo = tempo(of: merged.samples)
-            kept[i - 1] = merged
+            kept[earlier] = merged
             kept.remove(at: i)
         }
         // Shazam names the louder song, so one that is mixed in is caught late
@@ -341,6 +347,19 @@ nonisolated enum FileScanner {
             return track
         }
         return tracks.sorted { ($0.start, $0.first) < ($1.start, $1.first) }
+    }
+
+    /// The songs to show. A DJ plays songs, and those play on. One that Shazam
+    /// names time and again without that is mostly the song it takes for another
+    /// one with a similar sound, so it stays uncertain. Where most songs do not
+    /// play on, it is a live act with loops of its own.
+    static func songsHeard(in samples: [SampleMatch]) -> [DetectedTrack] {
+        var tracks = tracklist(from: samples)
+        let certain = tracks.filter(\.sure)
+        if certain.filter(\.playsOn).count * 2 > certain.count {
+            for index in tracks.indices { tracks[index].sure = tracks[index].playsOn }
+        }
+        return tracks
     }
 
     /// Indices of the samples behind songs that are in the list but doubtful.

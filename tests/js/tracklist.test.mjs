@@ -24,6 +24,11 @@ describe('rules shared with the app', () => {
       assert.deepEqual(got, expected);
     });
   }
+  for (const { name, samples, expected } of fixtures.heard) {
+    test(name, () => {
+      assert.deepEqual(api.songsHeard(toSamples(samples)).map(({ match, sure }) => ({ title: match.title, sure })), expected);
+    });
+  }
   test('copied text', () => {
     assert.equal(api.toText(api.buildTracklist(toSamples(fixtures.text.samples))), fixtures.text.expected);
   });
@@ -111,6 +116,11 @@ describe('the songs to show', () => {
     // A guess from before it says nothing about when it was started.
     assert.equal(list[0].start, 3310);
   });
+  test('are certain if the description has them, even if they never play on', () => {
+    const { samples } = fixtures.heard[0];
+    const listed = toSamples(samples).map((s) => ({ ...s, listed: true }));
+    assert.deepEqual(api.songsHeard(listed).map((e) => e.sure), [true, true, true]);
+  });
   test('are also the loops of a live act that it knows', () => {
     const list = api.songsHeard(heard([...guesses(5), ...LOOPS]));
     assert.deepEqual(list.filter((e) => e.sure).map((e) => e.match.title), ['Cyberfox', 'Kinio']);
@@ -171,8 +181,8 @@ describe('a song that guesses had cut in two', () => {
     assert.deepEqual(list([...hits('One', [10, 40]), ...guesses([70, 100, 130]), ...hits('One', [160, 190], back)]), [['One', 0, 190, 4, true]]);
   });
   test('is listed again after another song', () => {
-    const between = hits('Two', [70, 100, 130], (t) => t - 70);
-    assert.deepEqual(list([...hits('One', [10, 40]), ...between, ...guesses([145, 150, 155]), ...hits('One', [160, 190], back)]).map(([title]) => title), ['One', 'Two', 'One']);
+    const between = hits('Two', [70, 100, 130, 160, 190], (t) => t - 70);
+    assert.deepEqual(list([...hits('One', [10, 40]), ...between, ...guesses([195, 200, 205]), ...hits('One', [210, 240], back)]).map(([title]) => title), ['One', 'Two', 'One']);
   });
   test('is listed again after a long time', () => {
     const later = hits('One', [400, 430], (t) => t - 390);
