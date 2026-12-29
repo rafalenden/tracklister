@@ -21,19 +21,25 @@ export function fakeStorage(initial = {}) {
   };
 }
 
-const EXPORTS = [
-  'CFG', 'prefs', 'ui', 'site', 'fmtTime', 'planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
-  'SERVICE_IDS', 'songLink', 'serviceLinks', 'seekTo', 'showPlaying', 'toText', 'scan', 'listen', 'clockTime', 'onPage',
-];
-// The same for the script of each site.
-const SITES = {
-  'soundcloud.com': ['soundcloud.js', [
+// The functions that the tests call, by the script that has them.
+const EXPORTS = {
+  'soundcloud.js': [
     'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage', 'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'sliceFor',
-    'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'linkifyTimestamps',
-  ]],
-  'www.youtube.com': ['youtube.js', ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer']],
-  'www.mixcloud.com': ['mixcloud.js', ['pathOf', 'hasShow', 'pageCover', 'placeOnPage']],
+    'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'linkifyTimestamps', 'setClientId: (id) => (clientId = id)',
+  ],
+  'soundcloud-panel.js': ['pageCover', 'standInPlace', 'waveform'],
+  'cover-panel.js': ['turnPage'],
+  'youtube.js': ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer'],
+  'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage'],
+  'tracklist.js': ['planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor'],
+  'settings.js': ['prefs', 'loadPrefs', 'SERVICE_IDS'],
+  'links.js': ['songLink', 'serviceLinks', 'toText'],
+  'covers.js': ['findCover'],
+  'scan.js': ['scan'],
+  'live.js': ['listen'],
+  'content.js': ['CFG', 'ui', 'site', 'fmtTime', 'clockTime', 'seekTo', 'showPlaying', 'onPage', 'setCurrent: (track) => (current = track)'],
 };
+const SITES = { 'soundcloud.com': 'soundcloud.js', 'www.youtube.com': 'youtube.js', 'www.mixcloud.com': 'mixcloud.js' };
 
 // `source` with a line of its own before the last `end`.
 function insertBefore(source, end, line) {
@@ -44,7 +50,7 @@ function insertBefore(source, end, line) {
 
 // Everything the scripts declare is private to their closures, so a line that
 // hands the functions over is added to the end of each closure here. Loads what the
-// manifest has for the address in `location`: the site's script, then content.js.
+// manifest has for the address in `location`.
 export async function loadContent({ storage = fakeStorage(), sendMessage, ...overrides } = {}) {
   const api = {};
   const globals = {
@@ -69,20 +75,13 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
     ...overrides,
     __export: (x) => Object.assign(api, x),
   };
-  const [file, names] = SITES[globals.location.hostname];
-  const setClientId = file === 'soundcloud.js' ? ', setClientId: (id) => (clientId = id)' : '';
   const manifest = JSON.parse(readWebext('manifest.json'));
-  const scripts = manifest.content_scripts.find(({ js }) => js.includes(file)).js;
-  for (const script of scripts.slice(0, -1)) {
-    let source = readWebext(script);
-    if (script === 'soundcloud-panel.js') {
-      source = insertBefore(source, '\n  return {', '__export({ pageCover, standInPlace, waveform });');
-    } else if (script === 'cover-panel.js') {
-      source = insertBefore(source, '\n  return {', '__export({ turnPage });');
-    }
-    run(script === file ? insertBefore(source, '\n  return {', `__export({ ${names.join(', ')}${setClientId} });`) : source, globals);
+  const scripts = manifest.content_scripts.find(({ js }) => js.includes(SITES[globals.location.hostname])).js;
+  for (const script of scripts) {
+    const names = EXPORTS[script];
+    const end = script === 'content.js' ? '})();' : '\n  return {';
+    run(names ? insertBefore(readWebext(script), end, `__export({ ${names.join(', ')} });`) : readWebext(script), globals);
   }
-  run(insertBefore(readWebext('content.js'), '})();', `__export({ ${EXPORTS.join(', ')}, setCurrent: (track) => (current = track) });`), globals);
   await new Promise((r) => setImmediate(r)); // let the start-up code finish
   return api;
 }

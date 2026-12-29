@@ -2,6 +2,8 @@
 'use strict';
 
 globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK, NOTE, copyText, serviceLinks, fmtTime }) => {
+  // How the panel looks on every site. Each adds its own style to it. No colour here
+  // belongs to one of them: what stands out does so in greys.
   const STYLE = `
     :host { all: initial; }
     .panel {
