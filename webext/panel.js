@@ -82,8 +82,10 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     .links button { background: none; border-radius: 0; }
     .links a:hover, .links button:hover, .links button.copied { color: var(--mark-hover); }
     .links svg { width: 14px; height: 14px; fill: currentColor; display: block; }
-    .gear { background: none; padding: 2px 4px; display: flex; color: #a0a0a0; }
-    .gear:hover, .gear.on { background: none; color: var(--mark-hover); }
+    /* A square, for the tint while the settings are open. The margin keeps the header low. */
+    .gear { background: none; margin: -2px 0; padding: 4px; display: flex; color: #a0a0a0; }
+    .gear:hover { background: none; color: var(--mark-hover); }
+    .gear.on { background: var(--mark-tint); color: var(--mark-hover); }
     .gear svg { width: 15px; height: 15px; fill: currentColor; display: block; }
     .settings { display: none; padding: 6px 0; }
     .panel.configuring .settings { display: block; }
