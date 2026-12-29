@@ -19,6 +19,7 @@
         { "path": "AppDelegate.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "ViewController.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "FileScanner.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "FileScan.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "FileScanView.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "SetPlayer.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "PlayerBar.swift", "target-membership": [ "Tracklister/compile-sources" ] },

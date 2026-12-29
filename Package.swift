@@ -23,6 +23,7 @@ let package = Package(
             ],
             sources: [
                 "Shared",
+                "Tracklister/FileScan.swift",
                 "Tracklister/FileScanner.swift",
                 "Tracklister/NativeHost.swift",
                 "Tracklister/Browsers.swift",
