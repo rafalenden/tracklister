@@ -241,7 +241,7 @@ describe('the tempo of a set over time', () => {
 
   test('follows what the DJ does, in small steps and large ones', () => {
     for (const bpms of [
-      [...times(6, 145), ...times(6, 147), ...times(4, 152), ...times(3, 160)],
+      [...times(6, 145), ...times(6, 147), ...times(4, 152), ...times(4, 160)],
       [...times(8, 100), ...times(8, 130), ...times(8, 100)],
       [130, 131, 132, 133, 134, 135, 136],
     ]) assert.deepEqual(tempos(bpms), bpms);
@@ -258,6 +258,24 @@ describe('the tempo of a set over time', () => {
     assert.deepEqual(course([...times(4, 144), 114.4, ...times(4, 144), 122]).map((x) => x.time), [0, 30, 60, 90, 150, 180, 210, 240]);
     assert.deepEqual(tempos([133, 133, 132.6, 133, 133]), times(5, 133));
     assert.deepEqual(tempos([null, undefined, 120, null]), []);
+  });
+  test('is never at a tempo that nothing was measured at', () => {
+    // Both can be read as 107.
+    const bpms = [...times(4, 160.5), ...times(4, 143)];
+    assert.deepEqual(tempos(bpms), bpms);
+    assert.deepEqual(tempos([97.33, 146, 146, 97.33, 146]), times(5, 146));
+  });
+  test('leaves out a tempo that is soon over, unless a song was heard at it', () => {
+    // The intro of a set at 143, with a faint pulse and no beat.
+    const intro = [160.55, 160.49, ...times(10, 143)];
+    assert.deepEqual(course(intro).map((x) => x.time), Array.from({ length: 10 }, (_, i) => 60 + 30 * i));
+    assert.deepEqual(tempos(intro), times(10, 143));
+    assert.deepEqual(tempos([...times(8, 143), ...times(3, 160), ...times(8, 143)]), times(16, 143));
+    for (const [bpms, songs] of [
+      [[...times(2, 160), ...times(10, 143)], times(2, 'Techno')],
+      [[...times(4, 160), ...times(10, 143)]],
+      [times(2, 160)], // nothing else is known yet
+    ]) assert.deepEqual(tempos(bpms, songs), bpms);
   });
   test('counts hip-hop at 90, also where it has no name', () => {
     const rap = 'Hip-Hop/Rap';

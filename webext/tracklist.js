@@ -127,33 +127,53 @@ globalThis.tracklisterRules = (CFG) => {
   // change does not. So the course with the fewest changes is the one, and of those the one with
   // the smallest. A sample that is not read as it was measured counts as a twentieth of a change:
   // what lasts is believed. Half and double count less, as only a song's style hints at which it is.
+  // A tempo that no sample was measured at counts as a change more: 160 and 143 can both be read as
+  // 107, which would otherwise be the course without any.
   const READINGS = [1, 1 / 2, 2, 2 / 3, 4 / 3, 3 / 4, 3 / 2];
+  const LASTS = 2 * 60; // seconds that a tempo without a song has to be played
   function tempoCourse(samples, tracks) {
     const played = new Map(tracks.flatMap((e) => e.samples.map((s) => [s, e.tempo?.played])));
     const measured = samples.filter((s) => !s.under && Number.isFinite(s.bpm) && s.bpm > 0).sort((a, b) => a.time - b.time);
+    const ended = (path) => path.cost + (path.measured ? 0 : 1);
+    const cheapest = (some, cost = (x) => x.cost) => some.reduce((a, b) => (cost(b) < cost(a) ? b : a), { cost: Infinity });
     let paths = [];
     for (const s of measured) {
       const song = played.get(s);
       const bpm = song ? s.bpm * 2 ** Math.round(Math.log2(song / s.bpm)) : s.bpm;
-      paths = READINGS.map((times) => {
-        const price = times === 1 ? 0 : !Number.isInteger(Math.log2(times)) ? 0.05 : song ? 0.02 : 0.005;
+      paths = READINGS.flatMap((times) => {
+        const octave = Number.isInteger(Math.log2(times));
+        const price = times === 1 ? 0 : !octave ? 0.05 : song ? 0.02 : 0.005;
         const point = { time: s.time, bpm: bpm * times };
-        const costs = paths.map((path) => {
+        const ways = paths.map((path) => {
           const change = Math.abs(Math.log2(point.bpm / path.point.bpm));
-          return path.cost + Math.min(1, change / rules.tolerance) + change / 2;
+          const goesOn = change <= rules.tolerance;
+          const cost = (goesOn ? path.cost : ended(path)) + Math.min(1, change / rules.tolerance) + change / 2;
+          return { point, cost: cost + price, before: path, measured: octave || (goesOn && path.measured) };
         });
-        const cost = Math.min(...costs);
-        return paths.length ? { point, cost: cost + price, before: paths[costs.indexOf(cost)] } : { point, cost: price };
+        if (!ways.length) return [{ point, cost: price, measured: octave }];
+        // One that was not measured yet may still be, so the best of both kinds go on.
+        return [true, false].map((kind) => cheapest(ways.filter((x) => x.measured === kind))).filter((x) => x.point);
       });
     }
     const course = [];
-    let path = paths.reduce((a, b) => (b.cost < a.cost ? b : a), { cost: Infinity });
+    let path = cheapest(paths, ended);
     for (; path?.point; path = path.before) course.unshift(path.point);
     // What neither the sample before nor the one after agrees with is no tempo.
     const agree = (a, b) => !!b && Math.abs(a.bpm / b.bpm - 1) <= rules.tolerance;
+    // Nor is one that is soon over and that no song was heard at: the faint pulse of an intro
+    // without a beat, for instance, can be read as one several times in a row.
+    const stretches = [];
+    for (const x of course.filter((x, i) => agree(x, course[i - 1]) || agree(x, course[i + 1]))) {
+      if (agree(x, stretches.at(-1)?.at(-1))) stretches.at(-1).push(x);
+      else stretches.push([x]);
+    }
+    const named = new Set(measured.filter((s) => played.has(s)).map((s) => s.time));
+    // Each sample stands for one step, give or take the audio that it had to be fitted to.
+    const lasts = (all) => all.at(-1).time - all[0].time + 1.5 * CFG.step > LASTS;
+    const lasting = stretches.filter((all) => lasts(all) || all.some((x) => named.has(x.time)));
     // The middle one of three takes out small errors, and leaves changes as they are.
-    return course
-      .filter((x, i) => agree(x, course[i - 1]) || agree(x, course[i + 1]))
+    return (lasting.length ? lasting : stretches)
+      .flat()
       .map((x, i, all) => (all[i - 1] && all[i + 1] ? { ...x, bpm: median([all[i - 1].bpm, x.bpm, all[i + 1].bpm]) } : x));
   }
 

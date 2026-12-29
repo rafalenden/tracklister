@@ -18,6 +18,7 @@
     guesses: 8, // a set with more doubtful songs than this for every sure one is music Shazam does not know
     cachePrefix: 'tl1:',
     waitCheck: 500, // ms between looks at what the audio is waiting for
+    stillThere: 5000, // ms that the extension has to say that it is, after an empty answer
     liveKeep: 12 * 3600, // seconds that the songs of a live stream are remembered
     liveRetry: 3000, // ms until a live stream is asked again when it had nothing new
     recordingAfter: 2 * 60e3, // ms after a stream ended until its recording is first looked for,
@@ -229,7 +230,7 @@
   //   position(track)         where the player is in the track, or null
   //   tend(track, jump)       run now and then for the page itself (optional)
   //   tempo                   the chart of how the tempo changes, on the page: { show(course,
-  //                           seconds), settle(), color }, where course is as from tempoCourse and
+  //                           seconds, until), settle(), color }, where course is as from tempoCourse and
   //                           color is the one it has until the user picks another (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
   //   listeningNote           added to what the panel says before the first song (optional)
@@ -276,18 +277,23 @@
 
   // ------------------------------------------------------------------ scan
 
-  // What an error says to the user. In Chrome, a page that was open while the extension was
-  // updated keeps the old script, which cannot reach the rest of the extension any more.
+  // What an error says to the user. A page that was open while the extension was updated keeps
+  // the old script, which cannot reach the rest of the extension any more.
   const isCutOff = (err) => /context invalidated|message channel closed/i.test(err?.message);
   const wordsFor = (err) => (isCutOff(err) ? 'Tracklister was updated. Reload this page to go on.' : String(err?.message ?? err));
 
   // At an update, Chrome refuses what was asked, but never answers what is asked in the next
-  // few milliseconds. So the first refusal is the answer to every request.
+  // few milliseconds. So the first refusal is the answer to every request. Safari gives an empty
+  // answer to what was asked, and none to anything after that. The extension itself never gives
+  // an empty one, so then it is asked whether it is still there.
   let refuse;
   const refused = new Promise((resolve) => (refuse = resolve));
   const askApp = async (msg) => {
     try {
-      return await Promise.race([ext.runtime.sendMessage(msg), refused]);
+      const reply = await Promise.race([ext.runtime.sendMessage(msg), refused]);
+      if (reply) return reply;
+      if (await Promise.race([ext.runtime.sendMessage({ type: 'hello' }), sleep(CFG.stillThere)])) return { ok: false, error: 'The app did not answer.' };
+      throw new Error('Extension context invalidated.');
     } catch (err) {
       const answer = { ok: false, native: false, error: wordsFor(err) };
       if (isCutOff(err)) refuse(answer);
@@ -389,11 +395,16 @@
     // One song has nothing to chart.
     const charted = !!site.tempo && track.duration / 1000 >= CFG.autoMinDuration;
 
+    // The places in the set, as timeKeys, that the line of the chart waits for. Answers come out
+    // of order, so it goes only as far as the first of these, or there would be pieces of it
+    // ahead of its end. Null until it is known what there is to wait for.
+    let awaited = null;
+
     // Shows the songs found so far, and returns them.
     const showSongs = (emptyText = '') => {
       const entries = songsHeard(samples);
       ui.showEntries(entries, onSeek, emptyText);
-      if (charted) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000);
+      if (charted && awaited) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000, Math.min(...awaited) / 10);
       return entries;
     };
 
@@ -425,6 +436,7 @@
           const res = await identifySlice(pl, i, { measure: true });
           if (!res?.ok) return;
           sample.bpm = res.bpm ?? null;
+          awaited.delete(timeKey(sample.time));
           saveSoon();
           if (alive()) showSongs();
         }
@@ -476,11 +488,17 @@
             }
           } else if (cached.v >= 5 && cached.complete) {
             complete = true;
+            awaited = new Set(unmeasured().map((s) => timeKey(s.time)));
             const entries = showSongs('Shazam did not recognise anything in this set.');
             ui.setStatus(`${entries.length} tracks (saved)`);
             finishedActions(track, entries);
             findCovers();
-            findTempos().catch(() => {});
+            // What could not be measured is not waited for any longer.
+            findTempos().catch(() => {}).finally(() => {
+              if (!awaited.size) return;
+              awaited.clear();
+              if (alive()) showSongs();
+            });
             return;
           }
         }
@@ -499,7 +517,8 @@
       const trouble = force ? null : await appTrouble();
       if (!alive()) return;
       if (trouble) {
-        showInterrupted(songsHeard(samples), trouble);
+        awaited = new Set();
+        showInterrupted(showSongs(), trouble);
         return;
       }
 
@@ -509,6 +528,10 @@
       const sampleAt = new Map(samples.filter((s) => !s.original && !s.under).map((s) => [timeKey(s.time), s]));
       const sampleOf = (segIdx) => sampleAt.get(timeKey(pl.segments[segIdx].start));
       const fullPlan = planSamples(pl);
+      // The outline of the set comes first, up to where the plan goes back to its beginning.
+      const back = fullPlan.findIndex((x, k) => x < fullPlan[k - 1]);
+      const outline = back < 0 ? fullPlan : fullPlan.slice(0, back);
+      awaited = new Set(outline.filter((i) => !sampleOf(i)).map((i) => timeKey(pl.segments[i].start)));
       let plan = []; // segments the current pass asks about
       let pass = {}; // { label, tempos, extra }
       let extras = 0;
@@ -589,6 +612,7 @@
           }
           if (stopped) return;
           const time = pl.segments[segIdx].start;
+          awaited.delete(timeKey(time));
           if (res?.ok) {
             // Keep the result even if the user has navigated away meanwhile.
             let sample = sampleOf(segIdx);

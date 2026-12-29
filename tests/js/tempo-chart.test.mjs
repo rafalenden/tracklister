@@ -22,25 +22,48 @@ function node(cls = '', width = 0, height = 0) {
       signal?.addEventListener('abort', () => delete listeners[type]);
     },
     attachShadow() { return (self.shadow = node()); },
-    getBoundingClientRect: () => (width ? { left: 100, width, height } : self.parentNode.getBoundingClientRect()),
+    ownerDocument: { documentElement: { clientWidth: 1300 } },
+    getBoundingClientRect: () => (width ? { left: 100, right: 100 + width, width, height } : self.parentNode.getBoundingClientRect()),
   };
   return self;
 }
 
-function setup() {
+// `still` is for users who want no motion.
+function setup({ still = false } = {}) {
   const made = [];
+  let waiting = [];
+  let clock = 5000;
   const shared = {};
   const page = { box: node('', 1000, 100) };
   const create = (_ns, name) => (made.push([name, node()]), made.at(-1)[1]);
   const document = { createElementNS: create, createElement: (name) => create(null, name) };
-  run(readWebext('tempo-chart.js'), { globalThis: shared, document });
+  run(readWebext('tempo-chart.js'), {
+    globalThis: shared, document, matchMedia: () => ({ matches: still }), requestAnimationFrame: (fn) => waiting.push(fn),
+  });
   const el = (_tag, cls, text) => Object.assign(node(cls ?? ''), { textContent: text ?? '' });
   const prefs = { tempoLine: true, tempoColor: null };
   const chart = shared.tracklisterTempoChart({ el, prefs, color: '#ff5500', waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width } });
   const host = () => page.box.children[0];
   const inside = () => host().shadow.children[1];
+  // Lets the browser draw for that many ms, at 50 frames a second.
+  const wait = (ms) => {
+    for (const end = clock + ms; clock < end; clock += 20) for (const fn of waiting.splice(0)) fn(clock);
+  };
   return {
     ...chart,
+    // Shows a course and waits until it is drawn, unless that is what the test is about.
+    show: (...args) => (chart.show(...args), wait(5000)),
+    begin: chart.show,
+    wait,
+    away: (ms) => (clock += ms),
+    frames: () => waiting.length,
+    // Up to which pixel of the waveform the line can be seen, or null when nothing hides it.
+    seen: () => {
+      if (inside().classList.contains('whole')) return null;
+      const [mask, behind] = [inside().children[0], inside().children[0].children[0]].map((x) => Number(x.style.transform.match(/^translateX\((-?[\d.]+)px\)$/)[1]));
+      assert.equal(mask, -behind, 'the line itself stays where it is');
+      return page.box.getBoundingClientRect().width + parseFloat(inside().style['--beside']) - behind;
+    },
     page,
     prefs,
     host,
@@ -130,6 +153,114 @@ describe('the tempo chart', () => {
     c.page.box.getBoundingClientRect = () => ({ left: 0, width: 500, height: 100 });
     c.settle();
     assert.equal(c.line(), 'M2.5 50.0L50.0 16.0');
+  });
+  describe('is drawn from left to right', () => {
+    const end = (c) => c.seen() ?? 1090; // with its light
+    const steady = course(...Array.from({ length: 34 }, (_, i) => [i * 30, 130 + i / 10]));
+
+    test('when it is shown, in about two seconds, and then rests', () => {
+      const c = setup();
+      c.begin(steady, 1000);
+      const ends = Array.from({ length: 30 }, () => (c.wait(100), end(c)));
+      assert.ok(ends[0] < 100, `${ends[0]}`);
+      assert.ok(ends[9] > 550 && ends[9] < 700, `${ends[9]}`);
+      assert.ok(ends.every((x, i) => !i || (x >= ends[i - 1] && x - ends[i - 1] < 75)), `${ends}`);
+      assert.equal(c.seen(), null);
+      assert.equal(c.frames(), 0);
+    });
+    test('and goes on from its end when more is known', () => {
+      const c = setup();
+      c.show(steady.slice(0, 11), 1000, 330);
+      assert.equal(end(c), 300);
+      c.begin(steady, 1000);
+      assert.equal(end(c), 300);
+      c.wait(200);
+      assert.ok(end(c) > 300 && end(c) < 500, `${end(c)}`);
+      c.wait(3000);
+      assert.equal(c.seen(), null);
+    });
+    test('and its light goes on beside the waveform, but not beyond the page', () => {
+      for (const [clientWidth, most] of [[1300, 1090], [1120, 1020], [1100, 1000], [900, 1000]]) {
+        const c = setup();
+        c.page.box = node('', 1000, 100);
+        c.begin(steady, 1000);
+        c.host().ownerDocument.documentElement.clientWidth = clientWidth;
+        c.begin(steady, 1000);
+        const ends = Array.from({ length: 200 }, () => (c.wait(20), c.seen()));
+        assert.equal(Math.max(...ends), most, `${clientWidth}`);
+        assert.equal(ends.at(-1), null);
+      }
+    });
+    test('and moves up or down to make room for a faster part', () => {
+      const c = setup();
+      c.show(course([0, 130], [30, 130]), 1000, 60);
+      const heights = [];
+      const height = () => {
+        const all = [...c.line().matchAll(/ (-?[\d.]+)/g)].map(([, y]) => Number(y));
+        assert.ok(all.every((y) => y >= 16 && y <= 50), `${all}`);
+        return all[0];
+      };
+      heights.push(height());
+      c.begin(course([0, 130], [30, 130], [60, 150]), 1000, 90);
+      for (let i = 0; i < 100; i++) (c.wait(20), heights.push(height()));
+      assert.equal(heights[0], 33);
+      assert.equal(heights.at(-1), 50);
+      assert.ok(heights.every((x, i) => !i || Math.abs(x - heights[i - 1]) < 4), `${heights}`);
+    });
+    test('from its beginning again for another set, but not when the page draws its waveform anew', () => {
+      const c = setup();
+      c.begin(steady, 1000);
+      c.wait(600);
+      const before = end(c);
+      c.page.box = null;
+      c.settle();
+      c.wait(500);
+      c.page.box = node('', 1000, 100);
+      c.settle();
+      assert.equal(end(c), before);
+      c.wait(3000);
+      assert.equal(c.seen(), null);
+      c.show([]);
+      c.begin(steady, 1000);
+      c.wait(100);
+      assert.ok(end(c) < 100);
+    });
+    test('and goes on where it was when the tab comes back from the background', () => {
+      const c = setup();
+      c.begin(steady, 1000);
+      c.wait(400);
+      const before = end(c);
+      c.away(60000);
+      c.wait(20);
+      assert.ok(end(c) - before < 50, `${before} to ${end(c)}`);
+      c.wait(3000);
+      assert.equal(c.seen(), null);
+    });
+    test('and says no tempo where it has not been drawn yet', () => {
+      const c = setup();
+      c.begin(steady, 1000);
+      c.wait(100);
+      c.page.box.listeners.pointermove({ clientX: 100 + 600 });
+      assert.equal(c.says(), null);
+      c.wait(3000);
+      assert.equal(c.says(), '132 BPM', 'but as soon as it gets there');
+    });
+    test('but is there at once for those who want no motion', () => {
+      const c = setup({ still: true });
+      c.begin(steady, 1000);
+      assert.equal(c.seen(), null);
+      assert.equal(c.frames(), 0);
+    });
+  });
+  test('ends before what is still waited for', () => {
+    const c = setup();
+    const points = course([10, 130], [130, 130], [250, 130], [490, 136], [730, 136], [970, 136]);
+    c.show(points, 1000, 10);
+    assert.equal(c.host(), undefined);
+    c.show(points, 1000, 370);
+    assert.equal(c.line(), 'M2.5 33.0L10.0 33.0L130.0 33.0L250.0 33.0');
+    c.show(points, 1000, 980);
+    assert.match(c.line(), /L970\.0 16\.0$/, 'and does not go on to the end of the set');
   });
   test('a steady set is close to a level line', () => {
     const c = setup();

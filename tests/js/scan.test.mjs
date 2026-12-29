@@ -27,7 +27,9 @@ async function setup({ identify = async () => song(), app = async () => ({ ok: t
     sendMessage: async (msg) => {
       if (msg.type === 'hello') return app();
       sent.push(msg);
-      const { from, ...answer } = await identify(msg, sent.length);
+      const reply = await identify(msg, sent.length);
+      if (!reply) return reply;
+      const { from, ...answer } = reply;
       return from === undefined ? answer : { ...answer, match: { ...answer.match, matchOffset: placeOf(msg) - from } };
     },
     fetch: async (url) => {
@@ -46,10 +48,17 @@ async function setup({ identify = async () => song(), app = async () => ({ ok: t
     showMessage: (text, isError = false) => (panel.message = { text, isError }),
     showEntries: (entries) => (panel.entries = entries),
   });
-  api.site.tempo = { show: (course, duration) => (panel.tempo = { course, duration }), settle() {} };
+  const drawn = []; // up to where the line went, and the samples of it
+  api.site.tempo = {
+    show: (course, duration, until = Infinity) => {
+      panel.tempo = { course, duration, until };
+      drawn.push(course.map((x) => x.time).filter((time) => time < until));
+    },
+    settle() {},
+  };
   api.setCurrent(set);
   api.setClientId('client');
-  return { api, panel, statuses, sent, storage, labels: () => panel.actions.map((a) => a.label), playlists: () => resolved };
+  return { api, panel, statuses, drawn, sent, storage, labels: () => panel.actions.map((a) => a.label), playlists: () => resolved };
 }
 
 describe('scanning', () => {
@@ -169,6 +178,61 @@ describe('scanning', () => {
       assert.equal(s.panel.tempo.course.length, 19);
       // What has no beat is not asked about at the next visit.
       assert.ok(s.storage.data[KEY].samples.every((x) => x.bpm !== undefined));
+    });
+
+    describe('in one line that grows from left to right', () => {
+      // The outline has a sample every two minutes, so there is a hole where more is missing.
+      const inOnePiece = (times) => times.every((time, i) => time - (times[i - 1] ?? 0) <= 130);
+      const later = (ms) => new Promise((r) => setTimeout(r, ms));
+      // The second of every six answers takes long, and the others come at once.
+      const uneven = async (msg, n) => {
+        await later(n % 6 === 2 ? 15 : 1);
+        return { ...faster(msg), bpm: 126 };
+      };
+      const unmeasured = () => Array.from({ length: 40 }, (_, i) => ({ time: 10 + 30 * i, match: { ...song().match, matchOffset: 30 * i }, ...(i % 9 === 8 && { bpm: 126 }) }));
+
+      test('while the answers come out of order', async () => {
+        const s = await setup({ identify: uneven });
+        await s.api.scan(track);
+        assert.ok(s.drawn.length > 10);
+        assert.deepEqual(s.drawn.filter((x) => !inOnePiece(x)), []);
+        assert.equal(s.drawn.at(-1).length, 40);
+        assert.equal(s.panel.tempo.until, Infinity);
+      });
+      test('also when a request fails, which is not waited for', async () => {
+        const s = await setup({ identify: async (msg, n) => (at(msg) === 250 ? { ok: false, error: 'no' } : uneven(msg, n)) });
+        await s.api.scan(track);
+        assert.equal(s.panel.tempo.until, Infinity);
+        assert.equal(s.drawn.at(-1).length, 39);
+      });
+      test('also when a scan goes on that was left in its outline', async () => {
+        const samples = [10, 130, 490].map((time) => ({ time, match: { ...song().match, matchOffset: time }, bpm: 126 }));
+        const s = await setup({ stored: { [KEY]: { v: 5, complete: false, samples } }, identify: uneven });
+        await s.api.scan(track);
+        assert.deepEqual(s.drawn.filter((x) => !inOnePiece(x)), []);
+        assert.equal(s.drawn.at(-1).length, 40);
+      });
+      test('also when a saved scan has only some of the tempos', async () => {
+        const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples: unmeasured() } }, identify: uneven });
+        await s.api.scan(track);
+        await later(200);
+        assert.deepEqual(s.drawn[0], [], 'the first one is still to be measured');
+        assert.deepEqual(s.drawn.filter((x) => !inOnePiece(x)), []);
+        assert.equal(s.drawn.at(-1).length, 40);
+      });
+      test('and shows what there is when the rest cannot be known', async () => {
+        const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples: unmeasured() } }, identify: async () => ({ ok: false }) });
+        await s.api.scan(track);
+        await later(50);
+        assert.equal(s.panel.tempo.until, Infinity);
+        assert.equal(s.drawn.at(-1).length, 4);
+        const stuck = await setup({
+          stored: { [KEY]: { v: 5, complete: false, samples: unmeasured().slice(0, 20).map((x) => ({ ...x, bpm: 126 })) } },
+          app: async () => ({ ok: false, native: false, error: 'not running' }),
+        });
+        await stuck.api.scan(track);
+        assert.equal(stuck.drawn.at(-1)?.length, 20);
+      });
     });
 
     test('is not charted for a single song', async () => {
@@ -535,10 +599,15 @@ describe('scanning', () => {
     const refuse = () => {
       throw new Error('Extension context invalidated.');
     };
-    for (const [first, next] of [[drop, ignore], [refuse, refuse]]) {
+    // Safari answers with nothing instead, and then never again.
+    const nothing = async () => undefined;
+    for (const [first, next] of [[drop, ignore], [refuse, refuse], [nothing, ignore]]) {
+      let updated = false;
       const s = await setup({
+        app: () => (updated ? next() : { ok: true }),
         identify: async (_msg, count) => {
           if (count < 10) return song();
+          updated = true;
           s.storage.set = next;
           return count === 10 ? first() : next();
         },
@@ -546,6 +615,20 @@ describe('scanning', () => {
       await s.api.scan(track);
       assert.deepEqual([s.panel.status, s.labels()], ['1 tracks · interrupted: Tracklister was updated. Reload this page to go on.', ['Continue', 'Start over']]);
     }
+  });
+
+  test('so does one that asks for the first time at that moment', async () => {
+    let asked = 0;
+    const s = await setup({ app: () => (asked++ ? new Promise(() => {}) : undefined) });
+    await s.api.scan(track);
+    assert.deepEqual(s.panel.message, { text: 'Tracklister was updated. Reload this page to go on.', isError: true });
+  });
+
+  test('an empty answer is only a failed sample while the extension is still there', async () => {
+    const s = await setup({ identify: async (_msg, n) => (n === 5 ? undefined : song()) });
+    await s.api.scan(track);
+    assert.equal(s.panel.status, '1 tracks (1 samples failed)');
+    assert.equal(s.storage.data[KEY].samples.length, 39);
   });
 
   test('a missing native app ends the scan with its error', async () => {
