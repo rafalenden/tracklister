@@ -142,10 +142,38 @@ describe('the tempo chart', () => {
     c.settle();
     assert.match(c.line(), /L993\.5 16\.0$/, 'and follows the last bar');
   });
-  test('does not reach the edges where there is no beat for long', () => {
+  test('reaches the edges also after a long intro and before a long outro, and says the tempo there', () => {
+    const c = setup();
+    c.show(course([300.0018, 130], [500, 135], [690, 140]), 1000);
+    assert.match(c.line(), /^M2\.5 50\.0L30\.0 50\.0L/);
+    assert.match(c.line(), /L970\.0 16\.0L997\.5 16\.0$/);
+    assert.equal(c.line().match(/M/g).length, 1, 'in one piece');
+    for (const [x, says] of [[151, '130 BPM'], [850, '140 BPM']]) {
+      c.page.box.listeners.pointermove({ clientX: 100 + x });
+      assert.equal(c.says(), says);
+    }
+  });
+  test('but not where the beat next to them is shorter than they are', () => {
     const c = setup();
     c.show(course([400, 130], [500, 135], [600, 140]), 1000);
     assert.equal(c.line(), 'M400.0 50.0L500.0 33.0L600.0 16.0');
+    // Only the beat right after the intro counts, not another one much later.
+    c.show(course([200, 130], [230, 130], [600, 130], [800, 130]), 1000);
+    assert.equal(c.line().match(/M/g).length, 2);
+    assert.match(c.line(), /^M200\.0 .*L997\.5 33\.0$/);
+  });
+  test('waits until it is known whether the beat is longer than the intro', () => {
+    const c = setup();
+    const points = course(...Array.from({ length: 24 }, (_, i) => [300 + i * 30, 130]));
+    c.show(points, 1000, 590);
+    assert.equal(c.host(), undefined);
+    c.show(points, 1000, 610);
+    assert.match(c.line(), /^M2\.5 33\.0L.*L600\.0 33\.0$/, 'and does not go on to the end of the set');
+    // It is known as soon as that beat is over, and at the end of the set.
+    c.show(course([200, 130], [230, 130], [600, 130], [630, 130]), 1000, 660);
+    assert.match(c.line(), /^M200\.0 33\.0L230\.0 33\.0M600\.0/);
+    c.show(course([600, 130], [630, 130]), 1000);
+    assert.equal(c.line(), 'M600.0 33.0L630.0 33.0');
   });
   test('is drawn again when the waveform changes its size', () => {
     const c = setup();

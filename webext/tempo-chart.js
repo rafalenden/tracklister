@@ -10,6 +10,7 @@
 globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
   const SMALLEST = 6; // BPM from top to bottom at least, or a steady set would look wild
   const GAP = 5 * 60; // seconds without a beat that the line is not drawn across
+  const STEP = 30; // seconds between the points of the line in an intro or outro without a beat
   // Where the line runs, as parts of the height: over the upper half, where the bars are.
   // The comments are in the lower one.
   const [TOP, BOTTOM] = [0.16, 0.5];
@@ -197,18 +198,30 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
   }
 
   // Shows a course as tempoCourse in tracklist.js gives it, of a set of `seconds`, but only what is
-  // before `until`. The first and the last sample are not at the very ends of the set, but their
-  // tempos hold until there.
+  // before `until`. An intro without a beat has the tempo of the beat after it if that goes on for
+  // longer than the intro, and an outro that of the one before it. So the line reaches both ends of
+  // the set, unless most of what is there has no beat: a tempo that is heard for some minutes of an
+  // hour of drones is not that of the hour.
   function show(points, seconds, until = Infinity) {
     course = points.filter((x) => x.time < until);
     if (course.length < 2) course = [];
     last = until > seconds;
-    const [from, to] = [course[0], course.at(-1)];
-    if (from?.time > 0 && from.time <= GAP) course.unshift({ ...from, time: 0 });
-    if (last && to?.time < seconds && seconds - to.time <= GAP) course.push({ ...to, time: seconds });
+    const pieces = []; // of the line, which has gaps between them
+    for (const x of course) {
+      if (x.time - pieces.at(-1)?.at(-1).time <= GAP) pieces.at(-1).push(x);
+      else pieces.push([x]);
+    }
+    const lasts = (piece) => piece.at(-1).time - piece[0].time;
+    // Whether the first beat goes on for longer than the intro may not be known yet. The line waits
+    // for that, or its beginning would be added later.
+    if (!last && pieces.length === 1 && course[0].time > lasts(course)) course = [];
     duration = seconds;
     size = '';
     if (course.length) {
+      const [from, to] = [course[0], course.at(-1)];
+      const steps = (length, piece) => Array.from({ length: length <= lasts(piece) ? Math.ceil(length / STEP) : 0 }, (_, i) => i * STEP);
+      course.unshift(...steps(from.time, pieces[0]).map((time) => ({ ...from, time })));
+      if (last) course.push(...steps(seconds - to.time, pieces.at(-1)).reverse().map((left) => ({ ...to, time: seconds - left })));
       const tempos = course.map((x) => x.bpm);
       const [low, high] = [Math.min(...tempos), Math.max(...tempos)];
       const span = Math.max(high - low, SMALLEST);
