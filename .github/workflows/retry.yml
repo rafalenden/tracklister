@@ -1,0 +1,24 @@
+name: Try again without a Mac
+
+# After a run of these that did not succeed. See scripts/retry.sh.
+on:
+  workflow_run:
+    workflows: [App, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    name: Start it again if it got no Mac
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/retry.sh "$RUN"
+        env:
+          RUN: ${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}

@@ -5,6 +5,8 @@ run-name: ${{ inputs.dry_run && 'Rehearsal (nothing is released)' || 'Release' }
 # version from the commit messages, builds, signs and notarises the app with it, tags it and
 # makes a GitHub release with the files to download. If anything fails, nothing is tagged.
 # See RELEASING.md for the secrets.
+#
+# All of it is one job, so that it needs a Mac only once: GitHub does not have enough of them.
 
 on:
   workflow_dispatch:
@@ -22,14 +24,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test
-    uses: ./.github/workflows/test.yml
-
   release:
-    # GitHub shows an expression here unevaluated when the job is skipped.
-    name: Version, app and GitHub release
-    needs: test
+    name: Tests, app and GitHub release
     runs-on: xcode-27
     timeout-minutes: 90
     permissions:
@@ -42,18 +38,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # Not the commit it was started on: it may only get a Mac hours later, and
+          # semantic-release does not release anything but the newest commit.
+          ref: main
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
           cache: npm
       - run: npm ci
+      # The project file needs this version or a newer one.
       - run: sudo xcode-select -s /Applications/Xcode_27.3.app
+      - run: npm run test:js
       - name: Get the certificate and Apple's key ready
         run: bash scripts/signing.sh
         env:
           DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
           DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
           APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+      - run: swift test --parallel
       - name: Release
         id: release
         run: node scripts/release.mjs $DRY_RUN

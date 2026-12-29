@@ -1,0 +1,43 @@
+name: App
+
+# Tests the Mac app and builds it. Only for changes that can break it: GitHub has too few Macs,
+# and a minute on one costs ten times as much as on Linux. A run that got no Mac says so, tells
+# nothing about the code, and is started again by retry.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Tracklister/**
+      - tests/swift/**
+      - tests/fixtures/**
+      - Package.swift
+      # The project has a list of the extension's files, which a new or a removed one changes.
+      - webext/manifest.json
+      - .github/workflows/app.yml
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Of several pushes in a row only the last one is tested, which has the others in it.
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: Tests and build
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The project file needs this version or a newer one.
+      - run: sudo xcode-select -s /Applications/Xcode_27.3.app
+      - run: swift test --parallel
+      # Also the parts that the tests leave out, such as the windows.
+      - name: Build the app
+        run: >-
+          xcodebuild -quiet -project Tracklister/Tracklister.xcodeproj -scheme Tracklister -configuration Release
+          -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO build

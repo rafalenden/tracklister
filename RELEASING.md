@@ -7,7 +7,11 @@ Open [Actions > Release](https://github.com/rafalenden/tracklister/actions/workf
 3. writes that version into the manifest and the Xcode project, builds the app, signs it and has Apple notarise it;
 4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes and the files to download.
 
-If anything fails, nothing is tagged or released, and the workflow can be run again. That includes a run that GitHub cancels after 15 minutes because it has no free Mac. Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with "Nothing to release". Run `git pull` afterwards, as the version is committed on GitHub.
+If anything fails, nothing is tagged or released, and the workflow can be run again.
+
+GitHub often has no Mac free, and gives up after 15 minutes. The run then starts again by itself, up to 20 times, which is some five hours. To stop that, cancel the run while it waits. What gets released is `main` as it is when a Mac is there.
+
+Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with "Nothing to release". Run `git pull` afterwards, as the version is committed on GitHub.
 
 **Only rehearse** does the same without the last step. The run's summary page shows the version and the release notes, and has the files for a week. It is also the way to check the secrets.
 
