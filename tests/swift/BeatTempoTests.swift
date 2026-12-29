@@ -76,6 +76,34 @@ final class BeatTempoTests: XCTestCase {
         }
     }
 
+    /// Techno with a kick on every beat, hats on the sixteenths and, in each bar, a stab on every third of them.
+    private func threeAgainstFour(_ bpm: Double, seconds: Double = 12) -> [Float] {
+        var samples = [Float](repeating: 0, count: Int(seconds * sampleRate))
+        func add(at time: Double, length: Double, _ sound: (Double) -> Double) {
+            let start = Int(time * sampleRate)
+            for i in 0..<Int(length * sampleRate) where start + i < samples.count {
+                let t = Double(i) / sampleRate
+                samples[start + i] += Float(sound(t) * exp(-t * 5 / length))
+            }
+        }
+        let sixteenth = 60 / bpm / 4
+        for n in 0..<Int(seconds / sixteenth) {
+            let time = 0.1 + Double(n) * sixteenth
+            if n % 4 == 0 { add(at: time, length: 0.2) { 0.6 * sin(2 * .pi * 55 * $0) } }
+            if n % 16 % 3 == 0 { add(at: time, length: 0.1) { 0.4 * sin(2 * .pi * 400 * $0) + 0.3 * sin(2 * .pi * 900 * $0) } }
+            add(at: time, length: 0.03) { _ in .random(in: -0.1...0.1) }
+        }
+        return samples
+    }
+
+    func testTechnoIsNotTakenForAFasterBeat() throws {
+        // Every third sixteenth is a beat of four thirds of its tempo.
+        for bpm in [128.0, 134.2, 140] {
+            let found = try XCTUnwrap(BeatTempo.measure(threeAgainstFour(bpm), sampleRate: sampleRate), "\(bpm)")
+            XCTAssertEqual(found, bpm, accuracy: 0.3)
+        }
+    }
+
     func testStyleSaysWhetherItIsHalfOrDouble() {
         let dance = BeatTempo.danceRange, other = BeatTempo.otherRange
         XCTAssertEqual(BeatTempo.range(genres: ["Dance"]), dance)

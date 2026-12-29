@@ -62,9 +62,11 @@ nonisolated enum BeatTempo {
         // Other tempos line up with some of the beats too: two thirds of the
         // real one with every third beat, for instance. Only the real one also
         // lines up at every second beat and halfway between beats, so all
-        // three count.
+        // three count. In techno, four thirds of it does so too: its beats are
+        // three sixteenths apart. But its own sixteenths fall between the real
+        // ones, so those count as well.
         func fit(_ bpm: Double) -> Double {
-            score(bpm / 2, beats: 8) + score(bpm, beats: 8) + score(bpm * 2, beats: 8)
+            score(bpm / 2, beats: 8) + score(bpm, beats: 8) + score(bpm * 2, beats: 8) + score(bpm * 8, beats: 32)
         }
         let rough = stride(from: heard.lowerBound, to: heard.upperBound, by: 0.25).max { fit($0) < fit($1) }!
         guard score(rough, beats: 8) >= threshold else { return nil }

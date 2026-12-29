@@ -34,7 +34,7 @@
     const cacheKey = CFG.cachePrefix + track.id;
     writers.set(cacheKey, id);
     const save = () => {
-      if (writers.get(cacheKey) === id) store({ [cacheKey]: { v: 5, at: Date.now(), ...state(), samples } });
+      if (writers.get(cacheKey) === id) store({ [cacheKey]: { v: 6, at: Date.now(), ...state(), samples } });
     };
     return { cacheKey, alive: () => id === runId, save };
   }
@@ -285,15 +285,19 @@
   // At an update, Chrome refuses what was asked, but never answers what is asked in the next
   // few milliseconds. So the first refusal is the answer to every request. Safari gives an empty
   // answer to what was asked, and none to anything after that. The extension itself never gives
-  // an empty one, so then it is asked whether it is still there.
+  // an empty one, so then it is asked whether it is still there. Another empty answer means that
+  // Safari does not get through to it, also from a page that was just loaded.
   let refuse;
   const refused = new Promise((resolve) => (refuse = resolve));
   const askApp = async (msg) => {
     try {
       const reply = await Promise.race([ext.runtime.sendMessage(msg), refused]);
       if (reply) return reply;
-      if (await Promise.race([ext.runtime.sendMessage({ type: 'hello' }), sleep(CFG.stillThere)])) return { ok: false, error: 'The app did not answer.' };
-      throw new Error('Extension context invalidated.');
+      const silence = {};
+      const again = await Promise.race([ext.runtime.sendMessage({ type: 'hello' }), sleep(CFG.stillThere).then(() => silence)]);
+      if (again === silence) throw new Error('Extension context invalidated.');
+      if (again) return { ok: false, error: 'The app did not answer.' };
+      return { ok: false, native: false, error: 'The browser does not get through to Tracklister. Quit it, open it again and reload this page.' };
     } catch (err) {
       const answer = { ok: false, native: false, error: wordsFor(err) };
       if (isCutOff(err)) refuse(answer);
@@ -380,7 +384,10 @@
     const samples = [];
     let saveTimer = null;
     let complete = false;
-    const { cacheKey, alive, save } = beginScan(track, samples, () => ({ complete }));
+    // Samples that have their tempo from before version 6, when techno was often measured at four
+    // thirds of it. They are measured again, and keep what they have until then.
+    const outdated = new Set();
+    const { cacheKey, alive, save } = beginScan(track, samples, () => ({ complete, ...(outdated.size && { v: 5 }) }));
     let stopped = false;
     const saveNow = () => {
       clearTimeout(saveTimer);
@@ -416,7 +423,7 @@
     // tries again.
     const PER_SONG = 5;
     const unmeasured = () => {
-      if (charted) return samples.filter((s) => !s.under && s.bpm === undefined).sort((a, b) => a.time - b.time);
+      if (charted) return samples.filter((s) => !s.under && (s.bpm === undefined || outdated.has(s))).sort((a, b) => a.time - b.time);
       return songsHeard(samples).flatMap((e) => {
         const own = e.samples.filter((s) => !s.under);
         const todo = own.filter((s) => s.bpm === undefined);
@@ -432,9 +439,10 @@
         while (alive() && queue.length) {
           const sample = queue.shift();
           const i = segmentAt.get(timeKey(sample.time));
-          if (i === undefined) continue;
-          const res = await identifySlice(pl, i, { measure: true });
-          if (!res?.ok) return;
+          const res = i !== undefined && (await identifySlice(pl, i, { measure: true }));
+          if (res && !res.ok) return;
+          outdated.delete(sample);
+          if (!res) continue;
           sample.bpm = res.bpm ?? null;
           awaited.delete(timeKey(sample.time));
           saveSoon();
@@ -476,6 +484,8 @@
         if (!alive()) return;
         if (Array.isArray(cached?.samples)) {
           samples.push(...cached.samples);
+          // Measuring takes seconds here, but on the other sites it would take their hidden player.
+          if (charted && !(cached.v >= 6)) for (const s of samples) if (!s.under) outdated.add(s);
           // Older scans tried fewer tempos and did not check doubtful songs,
           // so they carry on with that instead of counting as finished. The same
           // goes for version 4, which did not listen for where songs start.

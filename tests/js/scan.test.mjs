@@ -84,8 +84,9 @@ describe('scanning', () => {
 
   test('a saved scan is shown without identifying anything', async () => {
     const samples = [10, 40].map((time) => ({ time, match: { ...song().match, matchOffset: time }, bpm: 124 }));
-    const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples } } });
+    const s = await setup({ stored: { [KEY]: { v: 6, complete: true, samples } } });
     await s.api.scan(track);
+    await new Promise((r) => setTimeout(r, 20));
     assert.equal(s.sent.length, 0);
     assert.equal(s.panel.entries.length, 1);
     assert.equal(s.panel.status, '1 tracks (saved)');
@@ -178,6 +179,43 @@ describe('scanning', () => {
       assert.equal(s.panel.tempo.course.length, 19);
       // What has no beat is not asked about at the next visit.
       assert.ok(s.storage.data[KEY].samples.every((x) => x.bpm !== undefined));
+    });
+
+    describe('of a scan from before techno was measured right', () => {
+      const saved = (complete = true) => ({ [KEY]: { v: 5, complete, samples: Array.from({ length: complete ? 40 : 25 }, (_, i) => ({ time: 10 + 30 * i, match: { ...song().match, matchOffset: 30 * i }, bpm: 179 })) } });
+      const visit = async (identify, change, complete) => {
+        const s = await setup({ stored: saved(complete), identify });
+        change?.(s.api.site);
+        await s.api.scan(track);
+        await new Promise((r) => setTimeout(r, 50));
+        return s;
+      };
+      const bpms = (s) => [...new Set(s.storage.data[KEY].samples.map((x) => x.bpm))];
+
+      test('is measured again, once', async () => {
+        const s = await visit(async () => ({ ok: true, bpm: 134 }));
+        assert.ok(s.sent.length === 40 && s.sent.every((m) => m.measure));
+        assert.deepEqual([...new Set(s.panel.tempo.course.map((x) => x.bpm))], [134]);
+        assert.deepEqual([bpms(s), s.storage.data[KEY].v, s.storage.data[KEY].complete], [[134], 6, true]);
+      });
+
+      test('is measured again too when the scan was not finished, once it is', async () => {
+        const s = await visit(async (msg) => ({ ...(msg.measure ? { ok: true } : song('A', 'One', at(msg))), bpm: 134 }), null, false);
+        assert.deepEqual([s.sent.filter((m) => !m.measure).length, s.sent.filter((m) => m.measure).length], [15, 25]);
+        assert.deepEqual([...new Set(s.panel.tempo.course.map((x) => x.bpm))], [134]);
+        assert.deepEqual([bpms(s), s.storage.data[KEY].v, s.storage.data[KEY].complete], [[134], 6, true]);
+      });
+
+      test('stays as it is while that is not possible, for the next visit to try again', async () => {
+        const s = await visit(async () => ({ ok: false, error: 'not now' }));
+        assert.deepEqual([...new Set(s.panel.tempo.course.map((x) => x.bpm))], [179]);
+        assert.deepEqual([bpms(s), s.storage.data[KEY].v], [[179], 5]);
+      });
+
+      test('stays as it is where there is no chart', async () => {
+        const s = await visit(async () => ({ ok: true, bpm: 134 }), (site) => (site.tempo = undefined));
+        assert.equal(s.sent.length, 0);
+      });
     });
 
     describe('in one line that grows from left to right', () => {
@@ -309,7 +347,8 @@ describe('scanning', () => {
     await s.api.scan(track);
     assert.equal(s.sent.length, 5);
     assert.ok(s.sent.every((m) => m.tempos));
-    assert.equal(s.storage.data[KEY].v, 5);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(s.storage.data[KEY].v, 6);
     assert.equal(s.storage.data[KEY].complete, true);
   });
 
@@ -622,6 +661,12 @@ describe('scanning', () => {
     const s = await setup({ app: () => (asked++ ? new Promise(() => {}) : undefined) });
     await s.api.scan(track);
     assert.deepEqual(s.panel.message, { text: 'Tracklister was updated. Reload this page to go on.', isError: true });
+  });
+
+  test('a page that never gets through is not told that an update was the reason', async () => {
+    const s = await setup({ app: async () => undefined });
+    await s.api.scan(track);
+    assert.deepEqual(s.panel.message, { text: 'The browser does not get through to Tracklister. Quit it, open it again and reload this page.', isError: true });
   });
 
   test('an empty answer is only a failed sample while the extension is still there', async () => {
