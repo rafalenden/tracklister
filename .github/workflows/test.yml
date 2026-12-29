@@ -1,0 +1,44 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  # The Release workflow runs these tests before it releases anything.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    name: Extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm run test:js
+
+  # Not on every push: a minute on a Mac counts as ten of the free ones of a private
+  # repository.
+  app:
+    name: App
+    if: github.event_name != 'push'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The project file needs this version or a newer one.
+      - run: sudo xcode-select -s /Applications/Xcode_27.3.app
+      - run: swift test --parallel
+      # A mistake that only the Release build has shows here, before anything is signed.
+      - name: Build the app
+        run: >-
+          xcodebuild -quiet -project Tracklister/Tracklister.xcodeproj -scheme Tracklister -configuration Release
+          -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO build

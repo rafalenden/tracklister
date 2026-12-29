@@ -52,4 +52,4 @@ The manifest already declares what leaves the browser (`websiteContent`), as Moz
 
 ## Every release
 
-Raise `version` in `manifest.json`, and `MARKETING_VERSION` of the app and its Safari extension in the Xcode project: the stores refuse a version they have already seen. If the extension needs something that older apps do not do, raise `version` in `ExtensionMessages.swift` as well and send it with those messages, so that older apps ask to be updated.
+The Release workflow raises the version, see [RELEASING.md](../RELEASING.md). To get the zips for the stores with it, run `git pull` and `npm run extensions` after a release. If the extension needs something that older apps do not do, raise `version` in `ExtensionMessages.swift` as well and send it with those messages, so that older apps ask to be updated.

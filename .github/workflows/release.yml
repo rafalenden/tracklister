@@ -1,0 +1,75 @@
+name: Release
+run-name: ${{ inputs.dry_run && 'Rehearsal (nothing is released)' || 'Release' }}
+
+# Started by hand from the Actions tab. It runs the tests, lets semantic-release pick the next
+# version from the commit messages, builds, signs and notarises the app with it, tags it and
+# makes a GitHub release with the files to download. If anything fails, nothing is tagged.
+# See RELEASING.md for the secrets.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only rehearse. Builds the files, but releases nothing
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+
+  release:
+    # GitHub shows an expression here unevaluated when the job is skipped.
+    name: Version, app and GitHub release
+    needs: test
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: sudo xcode-select -s /Applications/Xcode_27.3.app
+      - name: Get the certificate and Apple's key ready
+        run: bash scripts/signing.sh
+        env:
+          DEVELOPER_ID_CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+      - name: Release
+        id: release
+        run: node scripts/release.mjs $DRY_RUN
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          # The commit-msg hook is for people.
+          HUSKY: 0
+      - name: Build the files of the rehearsal
+        if: inputs.dry_run && steps.release.outputs.next
+        run: node scripts/version.mjs "$NEXT" && bash scripts/package.sh
+        env:
+          NEXT: ${{ steps.release.outputs.next }}
+      - uses: actions/upload-artifact@v7
+        if: inputs.dry_run && steps.release.outputs.next
+        with:
+          name: Tracklister ${{ steps.release.outputs.next }} (rehearsal)
+          path: build/release/*.zip
+          retention-days: 7

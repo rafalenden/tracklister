@@ -1,11 +1,29 @@
 {
   "name": "tracklister",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rafalenden/tracklister.git"
+  },
   "scripts": {
     "tempo": "node scripts/tempo.mjs",
     "extensions": "node scripts/extensions.mjs",
+    "package": "bash scripts/package.sh",
     "test": "npm run test:js && npm run test:swift",
     "test:js": "node --test \"tests/js/*.test.mjs\"",
-    "test:swift": "swift test"
+    "test:swift": "swift test",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@semantic-release/exec": "^7.1.0",
+    "@semantic-release/git": "^11.0.1",
+    "conventional-changelog-conventionalcommits": "^9.3.1",
+    "husky": "^9.1.7",
+    "semantic-release": "^25.0.9"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   }
 }

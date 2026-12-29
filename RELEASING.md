@@ -1,0 +1,48 @@
+# Releasing
+
+Open [Actions > Release](https://github.com/rafalenden/tracklister/actions/workflows/release.yml), click **Run workflow**, and confirm. The [workflow](.github/workflows/release.yml) then:
+
+1. runs all tests;
+2. lets [semantic-release](https://semantic-release.gitbook.io/) read the commits since the last `v*` tag and pick the next version;
+3. writes that version into the manifest and the Xcode project, builds the app, signs it and has Apple notarise it;
+4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes and the files to download.
+
+If anything fails, nothing is tagged or released, and the workflow can be run again. That includes a run that GitHub cancels after 15 minutes because it has no free Mac. Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with "Nothing to release". Run `git pull` afterwards, as the version is committed on GitHub.
+
+**Only rehearse** does the same without the last step. The run's summary page shows the version and the release notes, and has the files for a week. It is also the way to check the secrets.
+
+| File | For |
+| --- | --- |
+| `Tracklister-<version>.zip` | Everyone: the app for Mac, with the extension for Safari in it |
+| `Tracklister-for-Chrome-<version>.zip` | Chrome, Edge and Brave: a folder for "Load unpacked" |
+
+The repository is private, so only its members can download them. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
+
+## Commit messages
+
+The version comes from the commit messages, which follow [Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit | Release |
+| --- | --- |
+| `fix: ...`, `perf: ...` | patch (0.2.0 → 0.2.1) |
+| `feat: ...` | minor (0.2.0 → 0.3.0) |
+| a `BREAKING CHANGE:` footer, or `feat!: ...` | major (0.2.0 → 1.0.0) |
+| `chore:`, `docs:`, `test:`, `ci:`, `refactor:`, `style:`, `build:` | none |
+
+A hook refuses other messages. `npm install` sets it up, once for every copy of the repository, unless the shell sets `HUSKY=0`. GitHub checks them too, after a push. The subjects of `feat`, `fix` and `perf` are the release notes.
+
+## One-time setup
+
+The workflow needs five [secrets](https://github.com/rafalenden/tracklister/settings/secrets/actions):
+
+| Secret | What it is |
+| --- | --- |
+| `DEVELOPER_ID_CERTIFICATE` | The certificate "Developer ID Application: EndCode Ltd" with its key, as a `.p12` file in base64. In Keychain Access: login > My Certificates, right-click it, Export |
+| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | The password given to that file |
+| `APP_STORE_CONNECT_KEY` | The contents of the `.p8` file of a team key from [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) (Users and Access > Integrations), with the role Developer or higher |
+| `APP_STORE_CONNECT_KEY_ID` | The ID of that key |
+| `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID above the list of keys |
+
+The certificate is valid until 25 January 2028. The two files in `Tracklister/Profiles` tie the app to it, and are in every copy of the app anyway. With a new certificate, or when the app gets another capability from Apple, they need to be replaced: archive the app in Xcode, choose Distribute App > Direct Distribution, and take `Contents/embedded.provisionprofile` out of the app and out of the extension in `Contents/PlugIns`.
+
+`npm run package -- --skip-notary` builds the same files on your own Mac, with `-test` in their names, as Apple has not notarised them.
