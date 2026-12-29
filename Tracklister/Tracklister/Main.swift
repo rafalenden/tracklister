@@ -12,10 +12,27 @@
 //
 
 import Cocoa
+#if DEBUG
+import SafariServices
+#endif
 
 @main
 enum Main {
     static func main() {
+        #if DEBUG
+        if CommandLine.arguments.dropFirst().first == "--safari-status" {
+            SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { state, error in
+                if let state {
+                    print("Tracklister Safari extension enabled = \(state.isEnabled)")
+                    exit(EXIT_SUCCESS)
+                }
+                print("Safari state unavailable: \(String(describing: error))")
+                exit(EXIT_FAILURE)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(10))
+            exit(EXIT_FAILURE)
+        }
+        #endif
         if let caller = NativeHost.caller(in: CommandLine.arguments) {
             #if BROWSER_SUPPORT
             NativeHost.run(for: caller)
