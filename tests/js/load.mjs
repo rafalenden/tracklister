@@ -32,6 +32,7 @@ const SITES = {
     'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'linkifyTimestamps',
   ]],
   'www.youtube.com': ['youtube.js', ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer']],
+  'www.mixcloud.com': ['mixcloud.js', ['pathOf', 'hasShow', 'pageCover', 'placeOnPage']],
 };
 
 // `source` with a line of its own before the last `end`.
@@ -75,7 +76,9 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
   for (const script of scripts.slice(0, -1)) {
     let source = readWebext(script);
     if (script === 'soundcloud-panel.js') {
-      source = insertBefore(source, '\n  return {', '__export({ pageCover, standInPlace, turnPage });');
+      source = insertBefore(source, '\n  return globalThis', '__export({ pageCover, standInPlace });');
+    } else if (script === 'cover-panel.js') {
+      source = insertBefore(source, '\n  return {', '__export({ turnPage });');
     }
     run(script === file ? insertBefore(source, '\n  return {', `__export({ ${names.join(', ')}${setClientId} });`) : source, globals);
   }

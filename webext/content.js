@@ -2,7 +2,7 @@
 // On the page of a DJ set it picks short slices spread across the whole set, and asks
 // the native app extension to identify each slice with ShazamKit. Nothing is played.
 // Where the audio comes from and everything else that depends on the site is in
-// soundcloud.js and youtube.js; see "the site" below.
+// soundcloud.js, youtube.js and mixcloud.js; see "the site" below.
 (() => {
   'use strict';
 
@@ -207,8 +207,8 @@
   const copyText = (text, from) => (from.ownerDocument.defaultView ?? window).navigator.clipboard.writeText(text);
 
   // ------------------------------------------------------------- the site
-  // What differs from one site to the other is in soundcloud.js and youtube.js. The
-  // manifest has the one for the page run before this script. It has:
+  // What differs from one site to the other is in soundcloud.js, youtube.js and
+  // mixcloud.js. The manifest has the one for the page run before this script. It has:
   //   pageKey()               tells one page from another, whatever else is in its address
   //   leave(ui)               the page is being left (optional)
   //   loadTrack(alive)        the track on the page as { id, title, duration, description },

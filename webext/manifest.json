@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tracklister",
-  "description": "Identifies the tracks in a SoundCloud or YouTube DJ set with Shazam, without playing it.",
+  "description": "Finds the tracks in a SoundCloud, YouTube or Mixcloud DJ set with Shazam, without playing it.",
   "version": "0.1.0",
   "icons": {
     "48": "images/icon-48.png",
@@ -23,22 +23,34 @@
     },
     {
       "matches": ["*://www.youtube.com/*"],
-      "js": ["youtube-page.js"],
+      "js": ["recorder.js", "hidden-page.js", "youtube-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true
+    },
+    {
+      "matches": ["*://www.mixcloud.com/*"],
+      "js": ["recorder.js", "hidden-page.js", "mixcloud-player.js", "mixcloud-page.js"],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
     },
     {
       "matches": ["*://soundcloud.com/*"],
-      "js": ["soundcloud-panel.js", "soundcloud.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
+      "js": ["cover-panel.js", "soundcloud-panel.js", "soundcloud.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["*://www.youtube.com/*"],
-      "js": ["youtube.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
+      "js": ["hidden-player.js", "youtube.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://www.mixcloud.com/*"],
+      "js": ["hidden-player.js", "mixcloud-player.js", "cover-panel.js", "mixcloud.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
       "run_at": "document_idle"
     }
   ],
   "permissions": ["nativeMessaging", "storage"],
-  "host_permissions": ["*://soundcloud.com/*", "*://www.youtube.com/*"]
+  "host_permissions": ["*://soundcloud.com/*", "*://www.youtube.com/*", "*://www.mixcloud.com/*"]
 }

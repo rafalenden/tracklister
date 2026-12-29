@@ -1,4 +1,4 @@
-// Sampling, recognition rules and tracklist parsing shared by both sites.
+// Sampling, recognition rules and tracklist parsing shared by all sites.
 'use strict';
 
 globalThis.tracklisterRules = (CFG) => {

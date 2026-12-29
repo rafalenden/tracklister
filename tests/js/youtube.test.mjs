@@ -43,6 +43,7 @@ function hiddenFrame({ length = 100, loads, restarts } = {}) {
   }
   class SourceBuffer {
     timestampOffset = 0;
+    addEventListener() {}
     appendBuffer() {}
     abort() {}
     changeType() {}
@@ -59,6 +60,15 @@ function hiddenFrame({ length = 100, loads, restarts } = {}) {
     }
   }
   window.MediaSource = MediaSource;
+  const ownJSON = { parse: JSON.parse };
+  class Response {
+    constructor(text) {
+      this.text = text;
+    }
+    async json() {
+      return JSON.parse(this.text);
+    }
+  }
   const seeks = [];
   const state = { ad: false, hidden: false };
   const player = {
@@ -70,12 +80,14 @@ function hiddenFrame({ length = 100, loads, restarts } = {}) {
     },
     loadVideoById: (what) => restarts(what),
   };
-  run(readWebext('youtube-page.js'), {
+  run(readWebext('recorder.js') + readWebext('hidden-page.js') + readWebext('youtube-page.js'), {
     window,
     HTMLMediaElement,
     SourceBuffer,
     location: { origin: ORIGIN },
     document: { querySelector: () => player, get hidden() { return state.hidden; } },
+    JSON: ownJSON,
+    Response,
     setTimeout: (fn, ms = 0) => {
       clock += ms;
       return setTimeout(fn, 0);
@@ -87,7 +99,7 @@ function hiddenFrame({ length = 100, loads, restarts } = {}) {
     for (let i = 0; i < rounds && !replies.length; i++) await pause();
     return replies.pop();
   };
-  return { HTMLMediaElement, MediaSource, state, seeks, ask, said };
+  return { window, JSON: ownJSON, Response, HTMLMediaElement, MediaSource, state, seeks, ask, said };
 }
 const AAC = 'audio/mp4; codecs="mp4a.40.2"';
 
@@ -98,6 +110,26 @@ describe('the hidden player', () => {
     assert.equal(MediaSource.isTypeSupported(AAC), true);
     assert.equal(MediaSource.isTypeSupported('video/webm; codecs="vp9"'), true);
     assert.equal(MediaSource.isTypeSupported('audio/webm; codecs="opus"'), false);
+  });
+
+  test('the player never hears of ads, whichever way it is told about a video', async () => {
+    const { window, JSON: own, Response } = hiddenFrame();
+    const about = { videoDetails: { videoId: 'abc' }, streamingData: {} };
+    const told = JSON.stringify({ ...about, adPlacements: [{}], playerAds: [{}], adSlots: [{}], adBreakHeartbeatParams: 'x' });
+    window.ytInitialPlayerResponse = JSON.parse(told);
+    assert.deepEqual(window.ytInitialPlayerResponse, about);
+    assert.deepEqual(own.parse(told), about);
+    assert.deepEqual(own.parse(`{ "playerResponse": ${told} }`), { playerResponse: about });
+    assert.deepEqual(await new Response(told).json(), about);
+    // Everything else is as it was.
+    for (const other of ['null', '"text"', '[1]', '{"adPlacements":true}']) assert.deepEqual(own.parse(other), JSON.parse(other));
+    assert.equal(own.parse('{"a":1}', (key, value) => (key === 'a' ? 2 : value)).a, 2);
+  });
+
+  test('the video that is being watched keeps its ads', () => {
+    const { parse } = JSON;
+    watchedPage();
+    assert.equal(JSON.parse, parse);
   });
 
   test('audio is handed over however it was cut up', async () => {
@@ -143,7 +175,7 @@ describe('the hidden player', () => {
     });
     buffer = new MediaSource(100).addSourceBuffer(AAC);
     buffer.appendBuffer(new Uint8Array(initOf()));
-    assert.equal((await ask(50, 66, {}, 400)).start, 50);
+    assert.equal((await ask(50, 66, {}, 1000))?.start, 50);
     assert.deepEqual(seeks, [50, 50]);
     assert.deepEqual(started, [{ videoId: 'abc', startSeconds: 50 }]);
   });
@@ -159,6 +191,17 @@ describe('the hidden player', () => {
     };
     Object.defineProperty(state, 'ad', { configurable: true, get: look });
   };
+
+  test('a player that YouTube has wait for 20 seconds is not started anew', async () => {
+    let buffer;
+    const started = [];
+    const { MediaSource, ask, state } = hiddenFrame({ restarts: (what) => started.push(what) });
+    buffer = new MediaSource(100).addSourceBuffer(AAC);
+    buffer.appendBuffer(new Uint8Array(initOf()));
+    during(state, 400, false, () => buffer.appendBuffer(new Uint8Array([...fragment(50), ...fragment(60)]).buffer));
+    assert.equal((await ask(50, 66, {}, 2000))?.start, 50);
+    assert.deepEqual(started, []);
+  });
 
   test('a player that was started anew gets the time that it needs', async () => {
     let buffer;
@@ -206,7 +249,7 @@ describe('the hidden player', () => {
       },
     });
     assert.match((await ask(50, 66, {}, 8000))?.error ?? 'still waiting', /did not load the audio/);
-    assert.equal(started.length, 3);
+    assert.equal(started.length, 2);
   });
 
   test('a tab that was opened in the background waits until it is looked at', async () => {
@@ -293,6 +336,7 @@ function watchedPage({ details, category = 'Music', page } = {}) {
   window.parent = window;
   class SourceBuffer {
     timestampOffset = 0;
+    addEventListener() {}
     appendBuffer() {}
     abort() {}
     changeType() {}
@@ -314,7 +358,7 @@ function watchedPage({ details, category = 'Music', page } = {}) {
   };
   const manager = { getCurrentData: () => page };
   const querySelector = (selector) => (selector === '#movie_player' ? player : selector === 'ytd-page-manager' ? manager : null);
-  run(readWebext('youtube-page.js'), { window, SourceBuffer, location: { origin: ORIGIN }, document: { querySelector } });
+  run(readWebext('recorder.js') + readWebext('hidden-page.js') + readWebext('youtube-page.js'), { window, SourceBuffer, location: { origin: ORIGIN }, document: { querySelector } });
   const ask = (data) => {
     receive({ source: window, data: { id: 'q', ...data } });
     return answers.pop();
@@ -759,12 +803,11 @@ describe('a YouTube page', () => {
     }
     assert.equal(restored, 10);
   });
-
 });
 
-test('both sites have everything that content.js calls', async () => {
+test('all sites have everything that content.js calls', async () => {
   const needed = ['pageKey', 'loadTrack', 'openAudio', 'seek', 'position', 'layOut'];
-  for (const { site } of [await loadContent(), await onYouTube()]) {
+  for (const { site } of [await loadContent(), await onYouTube(), await loadContent({ location: new URL('https://www.mixcloud.com/'), window: { addEventListener() {} } })]) {
     for (const name of needed) assert.equal(typeof site[name], 'function', name);
     assert.equal(typeof site.STYLE, 'string');
   }
