@@ -281,6 +281,18 @@ describe('the tempo of a set over time', () => {
     const rap = 'Hip-Hop/Rap';
     assert.deepEqual(tempos(times(8, 180), [rap, rap, null, null, null, rap, rap, null]), times(8, 90));
   });
+  test('counts what has no name like most songs of the set', () => {
+    // Reggae at 85, which is measured as 170. Few of its songs are known.
+    const bpms = [...times(6, 170), ...times(12, 166), ...times(12, 174)];
+    const known = (genre) => bpms.map((_, i) => (i % 10 === 2 ? genre : null));
+    assert.deepEqual(tempos(bpms, known('Reggae')), bpms.map((x) => x / 2));
+    assert.deepEqual(tempos(bpms, known('Techno')), bpms);
+    assert.deepEqual(tempos(bpms), bpms);
+  });
+  test('is as measured where nothing is known, not at half of it to make the changes smaller', () => {
+    const bpms = [...times(20, 183), ...times(20, 100)];
+    assert.deepEqual(tempos(bpms), bpms);
+  });
   test('does not fall to half when a song of such a style is played fast', () => {
     const bpms = [...times(10, 152), ...times(6, 160)];
     assert.deepEqual(tempos(bpms, [...times(10, 'Techno'), 'Rap', 'Rap', 'Rap', null, null, null]), bpms);

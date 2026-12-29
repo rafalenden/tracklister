@@ -126,7 +126,8 @@ globalThis.tracklisterRules = (CFG) => {
   // out. Read the right way, such a sample has the very tempo of those around it, and a real
   // change does not. So the course with the fewest changes is the one, and of those the one with
   // the smallest. A sample that is not read as it was measured counts as a twentieth of a change:
-  // what lasts is believed. Half and double count less, as only a song's style hints at which it is.
+  // what lasts is believed. Half and double count less, as only the style hints at which it is: that
+  // of the song, or of most songs in the set where none was recognised.
   // A tempo that no sample was measured at counts as a change more: 160 and 143 can both be read as
   // 107, which would otherwise be the course without any.
   const READINGS = [1, 1 / 2, 2, 2 / 3, 4 / 3, 3 / 4, 3 / 2];
@@ -136,13 +137,15 @@ globalThis.tracklisterRules = (CFG) => {
     const measured = samples.filter((s) => !s.under && Number.isFinite(s.bpm) && s.bpm > 0).sort((a, b) => a.time - b.time);
     const ended = (path) => path.cost + (path.measured ? 0 : 1);
     const cheapest = (some, cost = (x) => x.cost) => some.reduce((a, b) => (cost(b) < cost(a) ? b : a), { cost: Infinity });
+    const ranges = tracks.map((e) => tempoRange(e.match.genres ?? []));
+    const usual = ranges.filter((x) => x === rules.other).length * 2 > ranges.length ? rules.other : rules.dance;
     let paths = [];
     for (const s of measured) {
       const song = played.get(s);
-      const bpm = song ? s.bpm * 2 ** Math.round(Math.log2(song / s.bpm)) : s.bpm;
+      const bpm = song ? s.bpm * 2 ** Math.round(Math.log2(song / s.bpm)) : foldTempo(s.bpm, usual);
       paths = READINGS.flatMap((times) => {
         const octave = Number.isInteger(Math.log2(times));
-        const price = times === 1 ? 0 : !octave ? 0.05 : song ? 0.02 : 0.005;
+        const price = times === 1 ? 0 : octave ? 0.02 : 0.05;
         const point = { time: s.time, bpm: bpm * times };
         const ways = paths.map((path) => {
           const change = Math.abs(Math.log2(point.bpm / path.point.bpm));
