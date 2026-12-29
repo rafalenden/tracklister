@@ -115,16 +115,18 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       border: solid var(--mark-ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
     }
     .svc input:focus-visible { outline: 2px solid var(--mark-hover); outline-offset: 2px; }
-    .colors { display: flex; gap: 11px; padding: 6px 18px 14px; }
+    .colors { display: flex; gap: 11px; padding: 6px 18px 8px; }
     .colors input {
       appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 18px; height: 18px; margin: 0; padding: 0;
       border: 0; border-radius: 50%; background: var(--color); cursor: pointer;
       box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); /* or black would not show */
     }
     .colors input:checked, .colors input.picked, .colors input:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
-    /* The last one opens the browser's color picker: all colors, or the one that was picked. */
-    .colors input[type="color"] { background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); }
-    .colors input.picked { background: var(--color); }
+    /* The last one opens the browser's color picker. Behind its icon is the color that was picked. */
+    .picker { position: relative; display: flex; }
+    .picker input:not(.picked) { background: #444; }
+    .picker svg { position: absolute; inset: 0; margin: auto; width: 12px; height: 12px; fill: #f2f2f2; pointer-events: none; }
+    .picker .picked.light + svg { fill: var(--mark-ink); }
     .colors ::-webkit-color-swatch-wrapper { padding: 0; }
     .colors ::-webkit-color-swatch { border: 0; opacity: 0; }
     .colors ::-moz-color-swatch { border: 0; opacity: 0; }
@@ -147,6 +149,8 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
   const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
 
+  const DROPPER = 'M20.71 5.63l-2.34-2.34a1 1 0 00-1.41 0l-3.12 3.12-1.93-1.91-1.41 1.41 1.42 1.42L3 16.25V21h4.75l8.92-8.92 1.42 1.42 1.41-1.41-1.92-1.92 3.12-3.12a1 1 0 00.01-1.42zM6.92 19L5 17.08l8.06-8.06 1.92 1.92z';
+
   // The first is the site's own.
   const COLORS = { Default: null, Green: '#39ff14', Aqua: '#00d5ff', Purple: '#a64dff', Pink: '#ff2d95', Yellow: '#ffe600', Black: '#000000', Rainbow: 'rainbow' };
 
@@ -168,7 +172,9 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       const color = /^#/.test(prefs.tempoColor) ? prefs.tempoColor : site.tempo.color;
       const listed = Object.values(COLORS).indexOf(prefs.tempoColor);
       radios.forEach((radio, i) => (radio.checked = i === listed));
+      const [red, green, blue] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
       other.classList.toggle('picked', listed < 0);
+      other.classList.toggle('light', red * 0.299 + green * 0.587 + blue * 0.114 > 140); // as bright as it looks
       other.style.setProperty('--color', color);
       other.value = color;
       site.tempo.settle();
@@ -184,6 +190,9 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       return radio;
     });
     const other = input('color', 'Other color…');
+    const picker = el('span', 'picker');
+    row.append(picker);
+    picker.append(other, icon(DROPPER));
     // Safari does not do this by itself. The panel stays open for it, see cover-panel.js.
     other.addEventListener('click', () => other.focus());
     // The line follows while the user is still looking for a color.
@@ -245,11 +254,11 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       return row;
     };
     els.settings.replaceChildren(
+      ...(site.tempo ? [el('h4', null, 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption()] : []),
       el('h4', null, 'Services · drag to reorder'),
       services,
       el('h4', null, 'Copy tracklist'),
-      option('Skip uncertain (dimmed) tracks', 'skipUncertain'),
-      ...(site.tempo ? [el('h4', null, 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption()] : [])
+      option('Skip uncertain (dimmed) tracks', 'skipUncertain')
     );
   }
 
