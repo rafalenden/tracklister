@@ -111,6 +111,19 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       border: solid var(--mark-ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
     }
     .svc input:focus-visible { outline: 2px solid var(--mark-hover); outline-offset: 2px; }
+    .colors { display: flex; gap: 11px; padding: 6px 18px 14px; }
+    .colors input {
+      appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 18px; height: 18px; margin: 0; padding: 0;
+      border: 0; border-radius: 50%; background: var(--color); cursor: pointer;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); /* or black would not show */
+    }
+    .colors input:checked, .colors input.picked, .colors input:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+    /* The last one opens the browser's color picker: all colors, or the one that was picked. */
+    .colors input[type="color"] { background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red); }
+    .colors input.picked { background: var(--color); }
+    .colors ::-webkit-color-swatch-wrapper { padding: 0; }
+    .colors ::-webkit-color-swatch { border: 0; opacity: 0; }
+    .colors ::-moz-color-swatch { border: 0; opacity: 0; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
     .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
     .actions:empty { display: none; }
@@ -129,6 +142,55 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
   const GEAR =
     'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
   const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
+
+  // The first is the site's own.
+  const COLORS = { Default: null, Green: '#39ff14', Aqua: '#00d5ff', Purple: '#a64dff', Pink: '#ff2d95', Yellow: '#ffe600', Black: '#000000' };
+
+  // The color of the line over the waveform.
+  function colorOption() {
+    const row = el('div', 'colors');
+    row.setAttribute('role', 'radiogroup');
+    row.setAttribute('aria-label', 'Color of the BPM line');
+    const input = (type, name, color) => {
+      const node = el('input');
+      node.type = type;
+      node.title = name;
+      node.setAttribute('aria-label', name);
+      node.style.setProperty('--color', color);
+      row.append(node);
+      return node;
+    };
+    const show = () => {
+      const color = prefs.tempoColor ?? site.tempo.color;
+      const listed = Object.values(COLORS).indexOf(prefs.tempoColor);
+      radios.forEach((radio, i) => (radio.checked = i === listed));
+      other.classList.toggle('picked', listed < 0);
+      other.style.setProperty('--color', color);
+      other.value = color;
+      site.tempo.settle();
+    };
+    const radios = Object.entries(COLORS).map(([name, color]) => {
+      const radio = input('radio', name, color ?? site.tempo.color);
+      radio.name = 'tempo-color';
+      radio.addEventListener('change', () => {
+        prefs.tempoColor = color;
+        savePrefs();
+        show();
+      });
+      return radio;
+    });
+    const other = input('color', 'Other color…');
+    // Safari does not do this by itself. The panel stays open for it, see cover-panel.js.
+    other.addEventListener('click', () => other.focus());
+    // The line follows while the user is still looking for a color.
+    other.addEventListener('input', () => {
+      prefs.tempoColor = other.value;
+      show();
+    });
+    other.addEventListener('change', savePrefs);
+    show();
+    return row;
+  }
 
   function renderSettings() {
     const list = prefs.services;
@@ -163,22 +225,27 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
         return row;
       })
     );
-    const skipRow = el('div', 'svc');
-    const skipToggle = el('label', 'toggle');
-    const skipBox = el('input');
-    skipBox.type = 'checkbox';
-    skipBox.checked = prefs.skipUncertain;
-    skipBox.addEventListener('change', () => {
-      prefs.skipUncertain = skipBox.checked;
-      savePrefs();
-    });
-    skipToggle.append(skipBox, el('span', 'name', 'Skip uncertain (dimmed) tracks'));
-    skipRow.append(skipToggle);
+    const option = (name, key, after) => {
+      const row = el('div', 'svc');
+      const toggle = el('label', 'toggle');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = prefs[key];
+      box.addEventListener('change', () => {
+        prefs[key] = box.checked;
+        savePrefs();
+        after?.();
+      });
+      toggle.append(box, el('span', 'name', name));
+      row.append(toggle);
+      return row;
+    };
     els.settings.replaceChildren(
       el('h4', null, 'Services · drag to reorder'),
       services,
       el('h4', null, 'Copy tracklist'),
-      skipRow
+      option('Skip uncertain (dimmed) tracks', 'skipUncertain'),
+      ...(site.tempo ? [el('h4', null, 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption()] : [])
     );
   }
 
@@ -252,7 +319,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     // Firefox also runs a new version of the extension in pages that are open. The panel of
     // the old version is still there then, and no longer does anything.
     for (const doc of [document, ...[...document.querySelectorAll('iframe')].map((frame) => frame.contentDocument)]) {
-      for (const old of doc?.querySelectorAll('tracklister-panel, tracklister-tab, tracklister-cover') ?? []) old.remove();
+      for (const old of doc?.querySelectorAll('tracklister-panel, tracklister-tab, tracklister-cover, tracklister-tempo') ?? []) old.remove();
     }
     host = document.createElement('tracklister-panel');
     root = host.attachShadow({ mode: 'closed' });

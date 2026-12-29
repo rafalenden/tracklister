@@ -347,12 +347,13 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     const land = () => motion?.end();
 
     // The panel is as large as the cover. While pointed at (or used with the keyboard)
-    // it may reach down to the player, as far as its songs need.
+    // it may reach down to the player, as far as its songs need. So it does while a color
+    // is picked, for which the pointer goes to a window of the browser.
     function fit(instant = false) {
       // It keeps its size while it is turned over.
       if (turning || !cover) return;
       pointed &&= panel.matches(':hover') || flip.matches(':hover');
-      const open = pointed || !!panel.querySelector(':focus-visible');
+      const open = pointed || !!panel.querySelector(':focus-visible, input[type="color"]:focus');
       const scroll = body.scrollTop;
       for (const box of [panel, shade, flip]) box.classList.toggle('open', open);
       const at = cover.getBoundingClientRect();

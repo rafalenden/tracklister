@@ -71,7 +71,7 @@
     return svg;
   };
 
-  const { planSamples, keyOf, inStep, courseOf, buildTracklist, songsHeard, namesFor, wordsOf, hasWord, listedSongs, isListedAs } = globalThis.tracklisterRules(CFG);
+  const { planSamples, keyOf, inStep, courseOf, buildTracklist, songsHeard, tempoCourse, namesFor, wordsOf, hasWord, listedSongs, isListedAs } = globalThis.tracklisterRules(CFG);
 
   // ---------------------------------------------------------------- covers
 
@@ -127,7 +127,7 @@
   // Offered in the settings, but switched off until the user wants them.
   const OFF_BY_DEFAULT = new Set(['Deezer', 'Discogs', 'Songlink']);
   const byDefault = (id) => ({ id, on: !OFF_BY_DEFAULT.has(id) });
-  const prefs = { services: SERVICE_IDS.map(byDefault), flipped: false, skipUncertain: false };
+  const prefs = { services: SERVICE_IDS.map(byDefault), flipped: false, skipUncertain: false, tempoLine: true, tempoColor: null };
 
   async function loadPrefs() {
     try {
@@ -140,6 +140,8 @@
       prefs.services = [...known.map((x) => ({ id: x.id, on: x.on !== false })), ...missing.map(byDefault)];
       prefs.flipped = !!saved.flipped;
       prefs.skipUncertain = !!saved.skipUncertain;
+      prefs.tempoLine = saved.tempoLine !== false;
+      if (/^#[0-9a-f]{6}$/i.test(saved.tempoColor)) prefs.tempoColor = saved.tempoColor;
     } catch {
       // Keep the defaults.
     }
@@ -226,6 +228,9 @@
   //   seek(sec, track, stale) moves the site's player; resolves whether it got there
   //   position(track)         where the player is in the track, or null
   //   tend(track, jump)       run now and then for the page itself (optional)
+  //   tempo                   the chart of how the tempo changes, on the page: { show(course,
+  //                           seconds), settle(), color }, where course is as from tempoCourse and
+  //                           color is the one it has until the user picks another (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
   //   listeningNote           added to what the panel says before the first song (optional)
   // Whether there is a saved tracklist for the track with this id.
@@ -381,18 +386,32 @@
     };
     const timeKey = (t) => Math.round(t * 10);
 
-    const findCovers = coverFinder(samples, alive, () => ui.showEntries(songsHeard(samples), onSeek, ''), () => saveNow());
+    // One song has nothing to chart.
+    const charted = !!site.tempo && track.duration / 1000 >= CFG.autoMinDuration;
+
+    // Shows the songs found so far, and returns them.
+    const showSongs = (emptyText = '') => {
+      const entries = songsHeard(samples);
+      ui.showEntries(entries, onSeek, emptyText);
+      if (charted) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000);
+      return entries;
+    };
+
+    const findCovers = coverFinder(samples, alive, () => showSongs(), () => saveNow());
 
     // Measures the tempo of songs from scans saved before that was done. A few
-    // samples of each are enough. This is a bonus: it says nothing when it
-    // fails, and the next visit tries again.
+    // samples of each are enough, but the chart needs them all, also those without
+    // a song. This is a bonus: it says nothing when it fails, and the next visit
+    // tries again.
     const PER_SONG = 5;
-    const unmeasured = () =>
-      songsHeard(samples).flatMap((e) => {
+    const unmeasured = () => {
+      if (charted) return samples.filter((s) => !s.under && s.bpm === undefined).sort((a, b) => a.time - b.time);
+      return songsHeard(samples).flatMap((e) => {
         const own = e.samples.filter((s) => !s.under);
         const todo = own.filter((s) => s.bpm === undefined);
         return todo.slice(0, Math.max(0, PER_SONG - (own.length - todo.length)));
       });
+    };
     const findTempos = async () => {
       const queue = unmeasured();
       if (!queue.length) return;
@@ -407,7 +426,7 @@
           if (!res?.ok) return;
           sample.bpm = res.bpm ?? null;
           saveSoon();
-          if (alive()) ui.showEntries(songsHeard(samples), onSeek, '');
+          if (alive()) showSongs();
         }
       };
       await Promise.all(Array.from({ length: CFG.concurrency }, measure));
@@ -457,8 +476,7 @@
             }
           } else if (cached.v >= 5 && cached.complete) {
             complete = true;
-            const entries = songsHeard(samples);
-            ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
+            const entries = showSongs('Shazam did not recognise anything in this set.');
             ui.setStatus(`${entries.length} tracks (saved)`);
             finishedActions(track, entries);
             findCovers();
@@ -470,10 +488,11 @@
 
       ui.setActions([]);
       if (samples.length) {
-        ui.showEntries(songsHeard(samples), onSeek, 'Resuming…');
+        showSongs('Resuming…');
         ui.setStatus('resuming…', { busy: true });
       } else {
         ui.showMessage('Locating the audio stream…');
+        site.tempo?.show([]);
         ui.setStatus('starting…', { busy: true });
       }
 
@@ -528,9 +547,8 @@
       };
       let trackCount = 0;
       const render = () => {
-        const entries = songsHeard(samples);
+        const entries = showSongs(`Listening… nothing recognised yet.${site.listeningNote ?? ''}`);
         trackCount = entries.length;
-        ui.showEntries(entries, onSeek, `Listening… nothing recognised yet.${site.listeningNote ?? ''}`);
         showStatus(entries.length);
         findCovers();
       };
@@ -552,8 +570,7 @@
         stopped = true;
         site.closeAudio?.();
         saveNow();
-        const entries = songsHeard(samples);
-        ui.showEntries(entries, onSeek, 'Stopped before anything was recognised.');
+        const entries = showSongs('Stopped before anything was recognised.');
         showUnfinished(entries, 'stopped early');
         findCovers();
       };
@@ -585,7 +602,7 @@
             if (pass.tempos) sample.tempos = true;
             if (res.rate) sample.rate = res.rate;
             if (res.weak) sample.weak = true;
-            if (res.match) sample.bpm = res.bpm ?? null; // null: no steady beat
+            if (res.match || res.bpm) sample.bpm = res.bpm ?? null; // null: no steady beat
             saveSoon();
           }
           if (!alive()) return;
@@ -600,7 +617,7 @@
             const hopeless = res?.fatal && (samples.length === 0 ? failures >= 2 : failures >= 6);
             if (res?.native === false || hopeless || failures >= 8) fatal = res?.error || 'The native app did not answer.';
           }
-          if (res?.match) render();
+          if (res?.match || res?.bpm) render();
           else showStatus(trackCount);
         }
       };
@@ -758,7 +775,7 @@
               samples.push({ ...h, under: true });
             }
             saveSoon();
-            ui.showEntries(songsHeard(samples), onSeek, '');
+            showSongs();
           };
 
           const title = (entry.match.title ?? '').replace(/\s*[([](feat|ft|with|radio edit|original|.*remaster)[^)\]]*[)\]]/gi, '');
@@ -829,8 +846,7 @@
       saveNow();
       if (!alive()) return;
 
-      const entries = songsHeard(samples);
-      ui.showEntries(entries, onSeek, 'Shazam did not recognise anything in this set.');
+      const entries = showSongs('Shazam did not recognise anything in this set.');
       findCovers();
       if (complete) findTempos().catch(() => {});
       if (fatal) {
@@ -958,6 +974,7 @@
     nowPlaying = null;
     seekTarget = null;
     site.leave?.(ui);
+    site.tempo?.show([]);
     const track = await site.loadTrack(alive);
     if (!alive()) return;
     if (track) start(track);
@@ -994,6 +1011,9 @@
   });
 
   // Follow the site's player: highlight the song playing right now.
-  setInterval(() => ui.settle(), 300);
+  setInterval(() => {
+    ui.settle();
+    site.tempo?.settle();
+  }, 300);
   setInterval(showPlaying, 500);
 })();

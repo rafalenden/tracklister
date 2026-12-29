@@ -37,7 +37,7 @@
     },
     {
       "matches": ["*://soundcloud.com/*"],
-      "js": ["cover-panel.js", "soundcloud-panel.js", "soundcloud.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
+      "js": ["cover-panel.js", "soundcloud-panel.js", "tempo-chart.js", "soundcloud.js", "tempo.js", "tracklist.js", "panel.js", "content.js"],
       "run_at": "document_idle"
     },
     {

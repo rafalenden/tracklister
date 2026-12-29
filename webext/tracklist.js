@@ -120,6 +120,43 @@ globalThis.tracklisterRules = (CFG) => {
     return { own: tempo, played: measured * (tempo / (measured / speed)), exact: speeds.length > 0 };
   }
 
+  // The tempo that the set is played at over time, as [{ time, bpm }]. `tracks` are its songs,
+  // which tell half a tempo from double. A beat is sometimes also read at two thirds or four
+  // thirds of what it is, for one sample or for minutes, and in a quiet part anything can come
+  // out. Read the right way, such a sample has the very tempo of those around it, and a real
+  // change does not. So the course with the fewest changes is the one, and of those the one with
+  // the smallest. A sample that is not read as it was measured counts as a twentieth of a change:
+  // what lasts is believed. Half and double count less, as only a song's style hints at which it is.
+  const READINGS = [1, 1 / 2, 2, 2 / 3, 4 / 3, 3 / 4, 3 / 2];
+  function tempoCourse(samples, tracks) {
+    const played = new Map(tracks.flatMap((e) => e.samples.map((s) => [s, e.tempo?.played])));
+    const measured = samples.filter((s) => !s.under && Number.isFinite(s.bpm) && s.bpm > 0).sort((a, b) => a.time - b.time);
+    let paths = [];
+    for (const s of measured) {
+      const song = played.get(s);
+      const bpm = song ? s.bpm * 2 ** Math.round(Math.log2(song / s.bpm)) : s.bpm;
+      paths = READINGS.map((times) => {
+        const price = times === 1 ? 0 : !Number.isInteger(Math.log2(times)) ? 0.05 : song ? 0.02 : 0.005;
+        const point = { time: s.time, bpm: bpm * times };
+        const costs = paths.map((path) => {
+          const change = Math.abs(Math.log2(point.bpm / path.point.bpm));
+          return path.cost + Math.min(1, change / rules.tolerance) + change / 2;
+        });
+        const cost = Math.min(...costs);
+        return paths.length ? { point, cost: cost + price, before: paths[costs.indexOf(cost)] } : { point, cost: price };
+      });
+    }
+    const course = [];
+    let path = paths.reduce((a, b) => (b.cost < a.cost ? b : a), { cost: Infinity });
+    for (; path?.point; path = path.before) course.unshift(path.point);
+    // What neither the sample before nor the one after agrees with is no tempo.
+    const agree = (a, b) => !!b && Math.abs(a.bpm / b.bpm - 1) <= rules.tolerance;
+    // The middle one of three takes out small errors, and leaves changes as they are.
+    return course
+      .filter((x, i) => agree(x, course[i - 1]) || agree(x, course[i + 1]))
+      .map((x, i, all) => (all[i - 1] && all[i + 1] ? { ...x, bpm: median([all[i - 1].bpm, x.bpm, all[i + 1].bpm]) } : x));
+  }
+
   // The samples of each song, also of those that are only guesses.
   function groupSamples(samples) {
     const sorted = samples.filter((s) => s.match).sort((a, b) => a.time - b.time);
@@ -290,5 +327,5 @@ globalThis.tracklisterRules = (CFG) => {
     );
   }
 
-  return { planSamples, keyOf, inStep, courseOf, buildTracklist, songsHeard, namesFor, wordsOf, hasWord, listedSongs, isListedAs };
+  return { planSamples, keyOf, inStep, courseOf, buildTracklist, songsHeard, tempoCourse, namesFor, wordsOf, hasWord, listedSongs, isListedAs };
 };

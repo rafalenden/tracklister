@@ -22,7 +22,7 @@ export function fakeStorage(initial = {}) {
 }
 
 const EXPORTS = [
-  'CFG', 'prefs', 'ui', 'site', 'fmtTime', 'planSamples', 'buildTracklist', 'songsHeard', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
+  'CFG', 'prefs', 'ui', 'site', 'fmtTime', 'planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor', 'findCover', 'loadPrefs',
   'SERVICE_IDS', 'songLink', 'serviceLinks', 'seekTo', 'showPlaying', 'toText', 'scan', 'listen', 'clockTime', 'onPage',
 ];
 // The same for the script of each site.
@@ -76,7 +76,7 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
   for (const script of scripts.slice(0, -1)) {
     let source = readWebext(script);
     if (script === 'soundcloud-panel.js') {
-      source = insertBefore(source, '\n  return globalThis', '__export({ pageCover, standInPlace });');
+      source = insertBefore(source, '\n  return {', '__export({ pageCover, standInPlace, waveform });');
     } else if (script === 'cover-panel.js') {
       source = insertBefore(source, '\n  return {', '__export({ turnPage });');
     }

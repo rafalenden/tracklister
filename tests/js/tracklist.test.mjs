@@ -228,3 +228,47 @@ test('stationary offsets do not determine speed', () => {
   assert.deepEqual(entry.tempo, { own: 120, played: 120, exact: false });
   assert.equal(entry.start, 5);
 });
+
+describe('the tempo of a set over time', () => {
+  const { tempoCourse, songsHeard } = api;
+  // One sample every half minute, of music without a name unless `genres` are given.
+  const course = (bpms, genres) => {
+    const samples = bpms.map((bpm, i) => ({ time: 30 * i, bpm, match: genres?.[i] ? { artist: 'A', title: genres[i], matchOffset: 30 * i, genres: [genres[i]] } : null }));
+    return tempoCourse(samples, songsHeard(samples));
+  };
+  const tempos = (...args) => course(...args).map((x) => Math.round(x.bpm * 10) / 10);
+  const times = (n, bpm) => Array(n).fill(bpm);
+
+  test('follows what the DJ does, in small steps and large ones', () => {
+    for (const bpms of [
+      [...times(6, 145), ...times(6, 147), ...times(4, 152), ...times(3, 160)],
+      [...times(8, 100), ...times(8, 130), ...times(8, 100)],
+      [130, 131, 132, 133, 134, 135, 136],
+    ]) assert.deepEqual(tempos(bpms), bpms);
+  });
+  test('takes no notice of a beat read at two thirds, four thirds, half or double of what it is', () => {
+    const wrong = [...times(5, 146), 97.33, 146, 194.67, 146, 73, 146, 109.5, ...times(12, 97.33), ...times(5, 146), 97.33];
+    assert.deepEqual(tempos(wrong), times(wrong.length, 146));
+  });
+  test('believes such a jump when it lasts', () => {
+    const bpms = [...times(30, 96), ...times(30, 144)];
+    assert.deepEqual(tempos(bpms), bpms);
+  });
+  test('leaves out what no other sample agrees with, and smooths small errors', () => {
+    assert.deepEqual(course([...times(4, 144), 114.4, ...times(4, 144), 122]).map((x) => x.time), [0, 30, 60, 90, 150, 180, 210, 240]);
+    assert.deepEqual(tempos([133, 133, 132.6, 133, 133]), times(5, 133));
+    assert.deepEqual(tempos([null, undefined, 120, null]), []);
+  });
+  test('counts hip-hop at 90, also where it has no name', () => {
+    const rap = 'Hip-Hop/Rap';
+    assert.deepEqual(tempos(times(8, 180), [rap, rap, null, null, null, rap, rap, null]), times(8, 90));
+  });
+  test('does not fall to half when a song of such a style is played fast', () => {
+    const bpms = [...times(10, 152), ...times(6, 160)];
+    assert.deepEqual(tempos(bpms, [...times(10, 'Techno'), 'Rap', 'Rap', 'Rap', null, null, null]), bpms);
+  });
+  test('goes by the samples in order of time, without those underneath another song', () => {
+    const samples = [{ time: 60, bpm: 120 }, { time: 0, bpm: 120 }, { time: 30, bpm: 90, under: true }].map((s) => ({ ...s, match: null }));
+    assert.deepEqual(tempoCourse(samples, []), [{ time: 0, bpm: 120 }, { time: 60, bpm: 120 }]);
+  });
+});

@@ -70,14 +70,12 @@ nonisolated enum TrackIdentifier {
                     reply["match"] = describe(found.match)
                     reply["rate"] = found.rate
                     if !found.confirmed { reply["weak"] = true }
-                    measure(samples)
                 }
+                measure(samples)
             } else {
                 let samples = try await decode(audio, fileExtension: ext, skip: skip, duration: window)
-                if let match = try await shazam(samples) {
-                    reply["match"] = match
-                    measure(samples)
-                }
+                if let match = try await shazam(samples) { reply["match"] = match }
+                measure(samples)
             }
             return reply
         } catch let error as ScanError {

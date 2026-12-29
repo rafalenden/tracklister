@@ -46,6 +46,7 @@ async function setup({ identify = async () => song(), app = async () => ({ ok: t
     showMessage: (text, isError = false) => (panel.message = { text, isError }),
     showEntries: (entries) => (panel.entries = entries),
   });
+  api.site.tempo = { show: (course, duration) => (panel.tempo = { course, duration }), settle() {} };
   api.setCurrent(set);
   api.setClientId('client');
   return { api, panel, statuses, sent, storage, labels: () => panel.actions.map((a) => a.label), playlists: () => resolved };
@@ -131,18 +132,49 @@ describe('scanning', () => {
       assert.equal(Math.round(s.panel.entries[1].tempo.own), 125);
     });
 
-    test('is added to a scan saved without it, from a few samples', async () => {
+    test('is added to a scan saved without it, from a few samples where there is no chart', async () => {
       const samples = Array.from({ length: 20 }, (_, i) => ({ time: 10 + 30 * i, match: { ...song().match, matchOffset: 30 * i } }));
       const s = await setup({
         stored: { [KEY]: { v: 5, complete: true, samples } },
         identify: async (msg) => (msg.measure ? { ok: true, bpm: 124 } : { ok: false }),
       });
+      s.api.site.tempo = undefined;
       await s.api.scan(track);
       await new Promise((r) => setTimeout(r, 50));
       assert.equal(s.sent.length, 5);
       assert.equal(s.panel.entries[0].tempo.own, 124);
       assert.equal(s.storage.data[KEY].samples.filter((x) => x.bpm === 124).length, 5);
       assert.equal(s.storage.data[KEY].complete, true);
+      assert.equal(s.panel.tempo, undefined);
+    });
+
+    test('is charted over the whole set, also where Shazam knows nothing', async () => {
+      const s = await setup({ identify: async (msg) => ({ ...(at(msg) < 600 ? faster(msg) : { ok: true }), bpm: at(msg) < 600 ? 126 : 130 }) });
+      await s.api.scan(track);
+      const { course, duration } = s.panel.tempo;
+      assert.equal(duration, 1200);
+      assert.deepEqual(course.map((x) => x.bpm), [...Array(20).fill(126), ...Array(20).fill(130)]);
+      assert.ok(!s.sent.some((m) => m.measure), 'nothing is asked about twice for it');
+    });
+
+    test('is charted for a scan saved without it, from every sample', async () => {
+      const samples = Array.from({ length: 20 }, (_, i) => ({ time: 10 + 30 * i, match: i % 2 ? null : { ...song().match, matchOffset: 30 * i } }));
+      const s = await setup({
+        stored: { [KEY]: { v: 5, complete: true, samples } },
+        identify: async (msg) => ({ ok: true, ...(at(msg) !== 40 && { bpm: 124 }) }),
+      });
+      await s.api.scan(track);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(s.sent.filter((m) => m.measure).length, 20);
+      assert.equal(s.panel.tempo.course.length, 19);
+      // What has no beat is not asked about at the next visit.
+      assert.ok(s.storage.data[KEY].samples.every((x) => x.bpm !== undefined));
+    });
+
+    test('is not charted for a single song', async () => {
+      const s = await setup({ set: { ...track, duration: 5 * 60 * 1000 } });
+      await s.api.scan({ ...track, duration: 5 * 60 * 1000 });
+      assert.deepEqual(s.panel.tempo?.course ?? [], []);
     });
   });
 

@@ -1,4 +1,5 @@
-// Where the panel goes on SoundCloud: over the cover of the track, see cover-panel.js.
+// Where the panel goes on SoundCloud: over the cover of the track, see cover-panel.js. And
+// where the waveform is, for the chart of the tempo: see tempo-chart.js.
 'use strict';
 
 globalThis.tracklisterSoundCloudPanel = (shared) => {
@@ -94,5 +95,23 @@ globalThis.tracklisterSoundCloudPanel = (shared) => {
     return { doc, cover: pageCover(doc), level: frame ? 1301 : 850, standIn };
   }
 
-  return globalThis.tracklisterCoverPanel({ ...shared, round: 10, pageStyle, look, viewBottom });
+  // The waveform of the track. Signed-in users have a slider there, up to the length of the
+  // track in milliseconds, which tells it from others. Only whole bars fit into that, so the
+  // last one mostly ends before it does.
+  function waveform(seconds) {
+    const doc = pageFrame()?.contentDocument ?? document;
+    const lasts = (slider) => Math.abs(Number(slider.getAttribute('aria-valuemax')) / 1000 - seconds) < 2;
+    const classic = doc.querySelector('#content .fullHero__waveform .waveformWrapper');
+    const slider = classic ? null : [...doc.querySelectorAll('main [role="slider"]')].find(lasts);
+    const box = classic ?? slider?.parentElement;
+    const { left, width } = box?.getBoundingClientRect() ?? {};
+    if (!width) return null;
+    const bar = slider?.querySelector('svg g g > rect:last-child')?.getBoundingClientRect();
+    return { box, end: bar ? bar.right - left : width };
+  }
+
+  return {
+    ...globalThis.tracklisterCoverPanel({ ...shared, round: 10, pageStyle, look, viewBottom }),
+    tempo: globalThis.tracklisterTempoChart({ el: shared.el, prefs: shared.prefs, waveform, color: '#ff5500' }),
+  };
 };
