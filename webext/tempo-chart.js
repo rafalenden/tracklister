@@ -3,7 +3,7 @@
 //   waveform(seconds)  the waveform of a set of that length, or null while there is none:
 //                      { box, end }, the positioned box that it fills and how many pixels
 //                      into that its last bar ends
-//   color              of the line as #rrggbb, until the user picks another
+//   color              of the line as #rrggbb, until the user picks another, or 'rainbow'
 // The user can also switch it off, see prefs in content.js.
 'use strict';
 
@@ -20,6 +20,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
   const [PACE, EASE] = [1500, 250];
   const LIGHT = 60; // pixels around the waveform that the light of the line reaches
   const FADE = 30; // pixels in which the end of the line fades away while it is drawn
+  const RAINBOW = ['#ff5500', '#ffe600', '#39ff14', '#00d5ff', '#a64dff', '#ff2d95']; // from the beginning of a set to its end
 
   // Like a glow stick: a bright core in a tube of the color, and light around it. The shadow
   // under that is the dark that it glows in, or it would not show on light pages, nor over the
@@ -27,6 +28,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
   // svg, as Safari has none for the shapes in it. Black gives no light, so it is the other way
   // round there: a black core in white light. The tempo looks like SoundCloud's own label for
   // the time.
+  // A shadow has only one color, so the light of a rainbow is the line itself, wider and blurred.
   // Safari needs 50 ms to work out the light, so the line is not drawn anew for each frame while
   // it grows. It is all there, behind a mask that slides to the right, and is itself moved back by
   // as much. Browsers do that with the finished pictures of both. Once the line is whole, there is
@@ -43,6 +45,15 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
     path { fill: none; stroke: var(--core); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
     path.tube { stroke: var(--tube); stroke-width: ${WIDTH}; }
     .black path:not(.tube) { stroke-width: 3; }
+    div.rainbow { --core: #fff; }
+    .rainbow svg { filter: none; }
+    .rainbow .near { filter: blur(2.5px); }
+    .rainbow .far { filter: blur(8px) drop-shadow(0 0 10px var(--shadow)); }
+    .rainbow path.tube { stroke: url(#rainbow); }
+    .near path.tube { stroke-width: 6; }
+    .far path.tube { stroke-width: 11; }
+    :not(.rainbow) > section > section > .light { display: none; }
+    .rainbow i { --tube: var(--here); --light: var(--here); }
     span { position: absolute; translate: -50% calc(-100% - 7px); padding: 0 4px; border-radius: 2px; background: #111; color: #fff;
       font: 600 10px/14px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
     i { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--core); box-shadow: 0 0 0 2px var(--tube), 0 0 10px 3px var(--light); }
@@ -133,27 +144,43 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
     if (!drawn) return;
     parts.says.textContent = `${write(near.bpm)} BPM`;
     for (const node of [parts.dot, parts.says]) put(node, xOf(near.time), yOf(near.bpm));
+    parts.dot.style.setProperty('--here', rainbowAt(near.time / duration));
+  }
+
+  function rainbowAt(part) {
+    const at = part * (RAINBOW.length - 1);
+    const i = Math.min(Math.floor(at), RAINBOW.length - 2);
+    return `color-mix(in srgb, ${RAINBOW[i + 1]} ${((at - i) * 100).toFixed(1)}%, ${RAINBOW[i]})`;
   }
 
   function paint(color) {
     parts.box.style.setProperty('--color', color);
+    const rainbow = color === 'rainbow';
     const brightest = Math.max(...[1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)));
-    parts.box.classList.toggle('black', brightest < 64);
+    parts.box.classList.toggle('black', !rainbow && brightest < 64);
+    parts.box.classList.toggle('rainbow', rainbow);
   }
 
   function make() {
     host = document.createElement('tracklister-tempo');
     host.setAttribute('role', 'img');
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    parts.paths = ['tube', 'core'].map((name) => {
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('class', name);
-      return path;
-    });
-    svg.append(...parts.paths);
+    const shape = (name, attributes, ...inside) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+      node.append(...inside);
+      return node;
+    };
+    parts.paths = ['tube', 'tube', 'tube', 'core'].map((name) => shape('path', { class: name }));
+    const [far, near, ...line] = parts.paths;
+    const stops = RAINBOW.map((color, i) => shape('stop', { offset: i / (RAINBOW.length - 1), 'stop-color': color }));
     parts.mask = el('section', 'mask');
     parts.behind = el('section');
-    parts.behind.append(svg);
+    parts.behind.append(
+      shape('svg', { class: 'light far' }, far),
+      shape('svg', { class: 'light near' }, near),
+      // In the units of the waveform, or a level line would have no rainbow.
+      shape('svg', {}, shape('linearGradient', { id: 'rainbow', gradientUnits: 'userSpaceOnUse', x2: '100%' }, ...stops), ...line),
+    );
     parts.mask.append(parts.behind);
     parts.box = el('div');
     parts.dot = el('i', 'here');
@@ -233,5 +260,5 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color }) => {
     settle();
   }
 
-  return { show, settle, color };
+  return { show, settle, color, rainbow: `linear-gradient(to right, ${RAINBOW})` };
 };

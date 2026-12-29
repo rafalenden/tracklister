@@ -69,6 +69,8 @@ function setup({ still = false } = {}) {
     host,
     color: () => inside().style['--color'],
     isBlack: () => inside().classList.contains('black'),
+    isRainbow: () => inside().classList.contains('rainbow'),
+    dot: () => inside().children[1].style['--here'],
     line: () => made.find(([name]) => name === 'path')[1].attributes.d,
     says: () => (inside().classList.contains('pointing') ? inside().children.at(-1).textContent : null),
   };
@@ -120,10 +122,20 @@ describe('the tempo chart', () => {
   test('black is drawn as a black line in white light, all others as light of their color', () => {
     const c = setup();
     c.show(course([0, 120], [30, 120]), 1000);
-    for (const [color, black] of [['#000000', true], ['#1a1a1a', true], ['#0022cc', false], ['#ffe600', false], [null, false]]) {
+    for (const [color, black] of [['#000000', true], ['#1a1a1a', true], ['#0022cc', false], ['#ffe600', false], ['rainbow', false], [null, false]]) {
       c.prefs.tempoColor = color;
       c.settle();
       assert.equal(c.isBlack(), black, color);
+      assert.equal(c.isRainbow(), color === 'rainbow', color);
+    }
+  });
+  test('the dot in a rainbow has the color that the line has there', () => {
+    const c = setup();
+    c.prefs.tempoColor = 'rainbow';
+    c.show(course(...Array.from({ length: 41 }, (_, i) => [i * 25, 130])), 1000);
+    for (const [x, color] of [[0, '#ffe600 0.0%, #ff5500'], [100, '#ffe600 50.0%, #ff5500'], [600, '#a64dff 0.0%, #00d5ff'], [1000, '#ff2d95 100.0%, #a64dff']]) {
+      c.page.box.listeners.pointermove({ clientX: 100 + x });
+      assert.equal(c.dot(), `color-mix(in srgb, ${color})`);
     }
   });
   test('goes from the fastest to the slowest in the upper half, with a gap where there is no beat for long', () => {

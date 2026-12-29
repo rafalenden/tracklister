@@ -144,7 +144,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
   const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
 
   // The first is the site's own.
-  const COLORS = { Default: null, Green: '#39ff14', Aqua: '#00d5ff', Purple: '#a64dff', Pink: '#ff2d95', Yellow: '#ffe600', Black: '#000000' };
+  const COLORS = { Default: null, Green: '#39ff14', Aqua: '#00d5ff', Purple: '#a64dff', Pink: '#ff2d95', Yellow: '#ffe600', Black: '#000000', Rainbow: 'rainbow' };
 
   // The color of the line over the waveform.
   function colorOption() {
@@ -161,7 +161,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       return node;
     };
     const show = () => {
-      const color = prefs.tempoColor ?? site.tempo.color;
+      const color = /^#/.test(prefs.tempoColor) ? prefs.tempoColor : site.tempo.color;
       const listed = Object.values(COLORS).indexOf(prefs.tempoColor);
       radios.forEach((radio, i) => (radio.checked = i === listed));
       other.classList.toggle('picked', listed < 0);
@@ -170,7 +170,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       site.tempo.settle();
     };
     const radios = Object.entries(COLORS).map(([name, color]) => {
-      const radio = input('radio', name, color ?? site.tempo.color);
+      const radio = input('radio', name, color === 'rainbow' ? site.tempo.rainbow : color ?? site.tempo.color);
       radio.name = 'tempo-color';
       radio.addEventListener('change', () => {
         prefs.tempoColor = color;

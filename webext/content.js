@@ -142,7 +142,7 @@
       prefs.flipped = !!saved.flipped;
       prefs.skipUncertain = !!saved.skipUncertain;
       prefs.tempoLine = saved.tempoLine !== false;
-      if (/^#[0-9a-f]{6}$/i.test(saved.tempoColor)) prefs.tempoColor = saved.tempoColor;
+      if (saved.tempoColor === 'rainbow' || /^#[0-9a-f]{6}$/i.test(saved.tempoColor)) prefs.tempoColor = saved.tempoColor;
     } catch {
       // Keep the defaults.
     }

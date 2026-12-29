@@ -89,8 +89,8 @@ describe('preferences', () => {
   });
   test('only a color is taken for the color of the BPM line', async () => {
     const colorWith = async (tempoColor) => (await loadContent({ storage: fakeStorage({ prefs: { services: [], tempoColor } }) })).prefs.tempoColor;
-    assert.equal(await colorWith('#39ff14'), '#39ff14');
-    for (const other of [undefined, null, 'red', '#fff', '#39ff14; }']) assert.equal(await colorWith(other), null);
+    for (const color of ['#39ff14', 'rainbow']) assert.equal(await colorWith(color), color);
+    for (const other of [undefined, null, 'red', 'Rainbow', '#fff', '#39ff14; }']) assert.equal(await colorWith(other), null);
   });
   test('defaults stay when storage fails', async () => {
     const storage = { ...fakeStorage(), get: () => Promise.reject(new Error('no storage')) };
