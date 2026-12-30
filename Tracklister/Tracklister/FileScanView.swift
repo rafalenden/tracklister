@@ -103,6 +103,8 @@ struct FileScanView: View {
     @State private var justCopied = false
     @State private var isShowingBrowsers = false
     @State private var installing: ListedBrowser?
+    /// Whether the list of browsers has opened by itself, as it does once.
+    @AppStorage("Browser list shown") private var hasShownBrowsers = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -119,6 +121,18 @@ struct FileScanView: View {
         .navigationSubtitle(model.status)
         .toolbar { toolbar }
         .sheet(item: $installing) { InstallSteps(browser: $0) }
+        .task {
+            // The extension is easy to miss, so the app begins with it. Only once the app is in
+            // front, or the list would close at once, and not over a file or the steps.
+            guard !hasShownBrowsers else { return }
+            repeat {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { return }
+            } while !NSApp.isActive
+            guard model.fileName == nil, installing == nil else { return }
+            hasShownBrowsers = true
+            isShowingBrowsers = true
+        }
         .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.audio, .movie]) { result in
             if case .success(let url) = result { model.open(url) }
         }

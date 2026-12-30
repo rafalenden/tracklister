@@ -97,8 +97,14 @@ struct BrowserList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Tracklister in Your Browsers")
-                .font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Tracklister in Your Browsers")
+                    .font(.headline)
+                Text("Install the extension to see the tracklist right on SoundCloud, YouTube and Mixcloud.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(browsers) { BrowserRow(browser: $0, onInstall: onInstall) }
         }
         .padding(16)
