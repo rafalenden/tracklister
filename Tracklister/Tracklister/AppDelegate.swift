@@ -11,6 +11,9 @@ import SwiftUI
 class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let model = ScanModel()
+    #if BROWSER_SUPPORT
+    private let updater = Updater()
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The storyboard window is reused for the file scanner; the browsers and
@@ -27,6 +30,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Opens where and as large as it was left.
         window.setFrameAutosaveName("Tracklister")
         connectBrowsers()
+        #if BROWSER_SUPPORT
+        updater.addMenuItem()
+        #endif
     }
 
     /// Someone whose browser asked them to open the app may have had it open already.

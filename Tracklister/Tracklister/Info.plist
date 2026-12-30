@@ -20,5 +20,13 @@
 	</array>
 	<key>SFSafariWebExtensionConverterVersion</key>
 	<string>27.3</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://rafalenden.github.io/tracklister/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>xW4xRPZHw8REQkVlLLf+NORxCa8hhSudOfkA7VlcSQc=</string>
 </dict>
 </plist>

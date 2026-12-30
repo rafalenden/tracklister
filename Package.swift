@@ -13,7 +13,7 @@ let package = Package(
             path: "Tracklister",
             exclude: [
                 "Tracklister.xcodeproj",
-                "Tracklister/AppDelegate.swift", "Tracklister/FileScanView.swift", "Tracklister/ViewController.swift",
+                "Tracklister/AppDelegate.swift", "Tracklister/Updater.swift", "Tracklister/FileScanView.swift", "Tracklister/ViewController.swift",
                 "Tracklister/SetPlayer.swift", "Tracklister/PlayerBar.swift", "Tracklister/MediaKeys.swift",
                 "Tracklister/Main.swift", "Tracklister/BrowserList.swift",
                 "Tracklister/Assets.xcassets", "Tracklister/Base.lproj", "Tracklister/Info.plist",

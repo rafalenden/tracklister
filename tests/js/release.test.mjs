@@ -3,14 +3,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { generateNotes } from '@semantic-release/release-notes-generator';
 import config from '../../release.config.mjs';
-import { PLACES, setVersion } from '../../scripts/version.mjs';
+import { PLACES, buildOf, setVersion } from '../../scripts/version.mjs';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
 test('the app and the extension have the same version', () => {
-  const versions = PLACES.flatMap(({ file, line }) => [...read(file).matchAll(line)].map((m) => m[2]));
-  assert.equal(versions.length, 3);
-  assert.equal(new Set(versions).size, 1, versions.join());
+  const { version } = JSON.parse(read('webext/manifest.json'));
+  for (const place of PLACES) {
+    const found = [...read(place.file).matchAll(place.line)].map((m) => m[2]);
+    assert.deepEqual(found, Array(place.times).fill((place.of ?? String)(version)));
+  }
 });
 
 test('a new version changes nothing but the version', () => {
@@ -18,10 +20,16 @@ test('a new version changes nothing but the version', () => {
     const before = read(place.file);
     const old = [...before.matchAll(place.line)][0][2];
     const after = setVersion(before, '12.34.56', place);
-    assert.equal(after.split('12.34.56').length - 1, place.times);
-    assert.equal(after.replaceAll('12.34.56', old), before);
+    const now = (place.of ?? String)('12.34.56');
+    assert.equal(after.split(now).length - 1, place.times);
+    assert.equal(after.replaceAll(now, old), before);
   }
   assert.throws(() => setVersion('{}', '1.2.3', PLACES[0]), /Expected 1/);
+});
+
+test('a later version has a higher build', () => {
+  const builds = ['0.3.0', '0.3.12', '0.4.0', '0.10.0', '1.0.0'].map((version) => Number(buildOf(version)));
+  assert.deepEqual(builds, [3000, 3012, 4000, 10000, 1000000]);
 });
 
 test('the release notes leave out what was reverted', async () => {

@@ -55,7 +55,8 @@ sign() {
   id=$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")
   codesign -d --entitlements - --xml "$1" 2> /dev/null > "$entitlements"
   sed -e "s/\$(TeamIdentifierPrefix)/$team./; s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$id/; s/\$(DEVELOPMENT_TEAM)/$team/" "$2" > "$work/own.plist"
-  /usr/libexec/PlistBuddy -c "Merge $work/own.plist" "$entitlements" > /dev/null
+  # It does not take a path with a space in it.
+  (cd "$work" && /usr/libexec/PlistBuddy -c 'Merge own.plist' "$entitlements" > /dev/null)
   if grep -qF '$(' "$entitlements" || grep -qF 'get-task-allow' "$entitlements"; then
     echo "The entitlements of $id are not fit for a release:" >&2
     cat "$entitlements" >&2
@@ -64,7 +65,11 @@ sign() {
   cp "$3" "$1/Contents/embedded.provisionprofile"
   codesign --force --options runtime --timestamp --entitlements "$entitlements" --sign "$identity" "$1"
 }
-# From the inside out: the app's signature covers the extension.
+# From the inside out: the app's signature covers the extension and Sparkle, the updater.
+sparkle=$app/Contents/Frameworks/Sparkle.framework
+for part in "$sparkle"/Versions/B/{XPCServices/Installer.xpc,XPCServices/Downloader.xpc,Autoupdate,Updater.app} "$sparkle"; do
+  codesign --force --options runtime --timestamp --preserve-metadata=entitlements --sign "$identity" "$part"
+done
 sign "$app/Contents/PlugIns/Tracklister Extension.appex" 'Tracklister/Tracklister Extension/Tracklister Extension.entitlements' 'Tracklister/Profiles/Tracklister Extension.provisionprofile'
 sign "$app" 'Tracklister/Tracklister/Tracklister Browsers.entitlements' 'Tracklister/Profiles/Tracklister.provisionprofile'
 codesign --verify --deep --strict "$app"
