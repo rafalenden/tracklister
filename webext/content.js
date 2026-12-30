@@ -26,6 +26,7 @@
     guesses: 8, // a set with more doubtful songs than this for every sure one is music Shazam does not know
     cachePrefix: 'tl1:',
     waitCheck: 500, // ms between looks at what the audio is waiting for
+    replacing: 1500, // ms that Safari has to replace the extension, after it ended the app's process
     stillThere: 5000, // ms that the extension has to say that it is, after an empty answer
     liveKeep: 12 * 3600, // seconds that the songs of a live stream are remembered
     liveRetry: 3000, // ms until a live stream is asked again when it had nothing new

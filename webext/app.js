@@ -13,16 +13,20 @@ globalThis.tracklisterApp = ({ CFG, ext, sleep }) => {
   // answer to what was asked, and none to anything after that. The extension itself never gives
   // an empty one, so then it is asked whether it is still there. Another empty answer means that
   // Safari does not get through to it, also from a page that was just loaded.
+  // Safari can also end the app's process first, which it answers with an error of its own, and
+  // replace the rest of the extension a moment later. So it is only asked after that.
+  const gotThrough = (reply) => reply && !/SFErrorDomain/.test(reply.error);
   let refuse;
   const refused = new Promise((resolve) => (refuse = resolve));
   const askApp = async (msg) => {
     try {
       const reply = await Promise.race([ext.runtime.sendMessage(msg), refused]);
-      if (reply) return reply;
+      if (gotThrough(reply)) return reply;
+      if (reply) await sleep(CFG.replacing);
       const silence = {};
       const again = await Promise.race([ext.runtime.sendMessage({ type: 'hello' }), sleep(CFG.stillThere).then(() => silence)]);
       if (again === silence) throw new Error('Extension context invalidated.');
-      if (again) return { ok: false, error: 'The app did not answer.' };
+      if (gotThrough(again)) return { ok: false, error: 'The app did not answer.' };
       return { ok: false, native: false, error: 'The browser does not get through to Tracklister. Quit it, open it again and reload this page.' };
     } catch (err) {
       const answer = { ok: false, native: false, error: wordsFor(err) };

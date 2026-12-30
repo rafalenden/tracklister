@@ -730,6 +730,33 @@ describe('scanning', () => {
     assert.deepEqual(s.panel.message, { text: 'Tracklister was updated. Reload this page to go on.', isError: true });
   });
 
+  describe('when Safari loses the process of the app', () => {
+    const lost = { ok: false, native: false, error: 'Invalid call to runtime.sendNativeMessage(). The operation couldn’t be completed. (SFErrorDomain error 3.).' };
+
+    test('because of an update, the page says to reload it', async () => {
+      let updated = false;
+      const s = await setup({
+        app: () => (updated ? new Promise(() => {}) : { ok: true }),
+        identify: async (_msg, n) => (n < 10 ? song() : ((updated = true), lost)),
+      });
+      await s.api.scan(track);
+      assert.equal(s.panel.status, '1 tracks · interrupted: Tracklister was updated. Reload this page to go on.');
+    });
+
+    test('and it starts again, that is only a failed sample', async () => {
+      const s = await setup({ identify: async (_msg, n) => (n === 5 ? lost : song()) });
+      await s.api.scan(track);
+      assert.equal(s.panel.status, '1 tracks (1 samples failed)');
+      assert.equal(s.storage.data[KEY].samples.length, 39);
+    });
+
+    test('and it does not start again, the page says what to do', async () => {
+      const s = await setup({ app: async () => lost });
+      await s.api.scan(track);
+      assert.deepEqual(s.panel.message, { text: 'The browser does not get through to Tracklister. Quit it, open it again and reload this page.', isError: true });
+    });
+  });
+
   test('a page that never gets through is not told that an update was the reason', async () => {
     const s = await setup({ app: async () => undefined });
     await s.api.scan(track);
