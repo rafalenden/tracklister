@@ -112,6 +112,9 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     let standIn = null;
     // Whether the panel is being pointed at, for long enough to open.
     let pointed = false;
+    // Where the pointer is while the panel is open, as seen from the document it is in.
+    let pointer = null;
+    let following = null;
     // Whether the panel is being turned over.
     let turning = false;
 
@@ -177,8 +180,37 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     };
     flip.addEventListener('click', turn);
     root.append(flip, shade, sheet, paper);
-    for (const type of ['mouseleave', 'focusin', 'focusout']) panel.addEventListener(type, () => fit());
-    flip.addEventListener('mouseleave', () => fit());
+    for (const type of ['focusin', 'focusout']) panel.addEventListener(type, () => fit());
+    // Below the open panel still counts as pointing at it, however far: its buttons are at
+    // its bottom edge, which the pointer easily slips over. To its sides does not. The
+    // rounded corners are not part of the panel, so below starts where they do.
+    const isPointedAt = () => {
+      if (panel.matches(':hover') || flip.matches(':hover')) return true;
+      const { left, right, bottom } = panel.getBoundingClientRect();
+      return !!pointer && pointer.x >= left && pointer.x <= right && pointer.y >= bottom - round;
+    };
+    // Follows the pointer on the page until the panel folds up. If the panel is in a frame,
+    // the player is below that, in the document around it.
+    const follow = () => {
+      following?.abort();
+      following = new AbortController();
+      const view = host.ownerDocument.defaultView ?? window;
+      const listen = { capture: true, passive: true, signal: following.signal };
+      for (const from of new Set([view, window])) {
+        const track = (e) => {
+          const frame = from === view ? null : view.frameElement?.getBoundingClientRect();
+          const gone = e.type === 'mouseout' && !e.relatedTarget && from === window;
+          pointer = gone ? null : { x: e.clientX - (frame?.left ?? 0), y: e.clientY - (frame?.top ?? 0) };
+          if (!isPointedAt()) fit();
+        };
+        for (const type of ['mousemove', 'mouseout']) from.addEventListener(type, track, listen);
+      }
+    };
+    const unfollow = () => {
+      following?.abort();
+      following = null;
+      pointer = null;
+    };
     // The folded corner unfolds as the panel opens. So that it does not slip
     // away from a pointer on its way there, opening takes a moment, and does not
     // happen at all close to the corner.
@@ -187,6 +219,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       clearTimeout(opening);
       opening = null;
       pointed = true;
+      follow();
       fit();
     };
     const point = (e) => {
@@ -263,6 +296,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       const parent = cover.closest('main, #content');
       if (host.parentNode !== parent) {
         land();
+        pointer = null;
         const scroll = body.scrollTop;
         parent.append(host);
         body.scrollTop = scroll;
@@ -382,7 +416,8 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     function fit(instant = false) {
       // It keeps its size while it is turned over.
       if (turning || !cover) return;
-      pointed &&= panel.matches(':hover') || flip.matches(':hover');
+      pointed &&= isPointedAt();
+      if (!pointed) unfollow();
       const open = pointed || !!panel.querySelector(':focus-visible, input[type="color"]:focus');
       const scroll = body.scrollTop;
       for (const box of [panel, shade, flip]) box.classList.toggle('open', open);
@@ -395,6 +430,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
 
     function remove() {
       removeStandIn();
+      unfollow();
       motion?.stop();
       cover = null;
     }
