@@ -8,15 +8,21 @@
 //
 // The preset (conventional-changelog-conventionalcommits) stays on version 9 for as long as
 // the notes generator uses conventional-changelog-writer 8, which version 10 does not take.
+
+// What was reverted before it was released is no news. Found by the number of the commit, as
+// the title of a revert lacks the type: `revert: show ...` takes back `feat: show ...`.
+const parserOpts = { revertPattern: /This reverts commit (\w+)/, revertCorrespondence: ['hash'] };
+
 export default {
   branches: ['main'],
   tagFormat: 'v${version}',
   plugins: [
-    '@semantic-release/commit-analyzer',
+    ['@semantic-release/commit-analyzer', { parserOpts }],
     [
       '@semantic-release/release-notes-generator',
       {
         preset: 'conventionalcommits',
+        parserOpts,
         presetConfig: {
           types: [
             { type: 'feat', section: 'Features' },
