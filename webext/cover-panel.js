@@ -25,6 +25,8 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     /* What the panel is seen through while it opens: see move(). */
     .sheet { position: absolute; inset: 0 0 auto; overflow: hidden; border-radius: ${round}px; pointer-events: none; }
     .sheet.moving .actions { position: relative; z-index: 1; background: #212121; box-shadow: 0 2px #212121; }
+    /* Lets the list scroll as far as it can once the panel is small. Never seen itself. */
+    .sheet.moving .panel:not(.open) .body::after { content: ""; display: block; height: var(--more); }
     /* Turned over, so that the cover can be seen and clicked. */
     .panel.flipped:not(.turning) { visibility: hidden; }
     /* The folded corner: of the list, with the cover under it, or the other way round. */
@@ -285,6 +287,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     // the larger height at once and is pushed up behind the top edge of the sheet, out of
     // sight, while its contents are pushed down by as much and so stay where they are.
     // Only finished layers move that way, the corner and the shadow along with them.
+    // As it folds up, the list also scrolls back to the song playing now, in one movement.
     function move(height, open, scroll, instant) {
       // Rounding can make a pixel of difference, which is not worth another animation.
       if (size?.open === open && Math.abs(size.height - height) <= (open ? 1 : 0)) return;
@@ -292,6 +295,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       const seen = motion ? panel.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top : last?.height;
       const angle = motion ? motion.angle() : last?.open ? 180 : 0;
       const late = motion?.slack() ?? 0;
+      const folds = !open && !!(motion || last?.open);
       motion?.stop();
       motion = null;
       size = { height, open };
@@ -300,7 +304,18 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
         flip.style.setProperty('--paper', `${height}px`);
         for (const box of [panel, flip]) box.classList.toggle('flat', open);
         sheet.classList.remove('moving');
+        body.style.removeProperty('--more');
       };
+      // Where the list is scrolled to, and where it has to be once the panel is small. Only
+      // then can it be told how far that is, so the panel gets that size for a moment.
+      const start = scroll + late;
+      let goal = start;
+      if (folds) {
+        lie();
+        body.scrollTop = start;
+        revealCurrent('instant');
+        goal = body.scrollTop;
+      }
       if (!last || instant || (!open && !last.open) || matchMedia('(prefers-reduced-motion: reduce)').matches) return lie();
       const tall = Math.max(seen, height);
       for (const box of [panel, sheet, shade]) box.style.height = `${tall}px`;
@@ -312,7 +327,12 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       const slide = (a, b) => ({ transform: [`translateY(${a}px)`, `translateY(${b}px)`] });
       const swing = (a, b) => ({ transform: [a, b].map((x) => `rotate3d(1, -1, 0, ${x}deg)`) });
       // With more room the list may no longer be scrolled as far. It gets there on the way.
-      const slack = late + Math.max(0, scroll - (body.scrollHeight - body.clientHeight));
+      const end = body.scrollHeight - body.clientHeight;
+      const slack = open ? late + Math.max(0, scroll - end) : 0;
+      if (folds) {
+        body.style.setProperty('--more', `${Math.max(0, Math.ceil(Math.max(start, goal) - end) + 1)}px`);
+        body.scrollTop = start;
+      }
       const main = panel.animate(slide(-from, -to), timing);
       const moves = [
         main,
@@ -335,12 +355,22 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
           motion.stop();
           motion = null;
           lie();
-          // Back to the song playing now, once the panel has its small size again.
-          if (!open) revealCurrent();
+          if (open) return;
+          body.scrollTop = goal;
+          // In case another song has begun on the way.
+          revealCurrent();
         },
       };
-      const { end } = motion;
-      main.onfinish = () => motion?.end === end && end();
+      const { end: finish } = motion;
+      const current = () => motion?.end === finish;
+      main.onfinish = () => current() && finish();
+      if (!folds || goal === start) return;
+      const follow = () => {
+        if (!current()) return;
+        body.scrollTop = start + (goal - start) * done();
+        requestAnimationFrame(follow);
+      };
+      requestAnimationFrame(follow);
     }
 
     // Ends the animation at once.

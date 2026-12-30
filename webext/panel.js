@@ -574,10 +574,10 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     revealCurrent();
   }
 
-  function revealCurrent() {
+  function revealCurrent(behavior = 'smooth') {
     if (!host?.isConnected || !currentRow) return;
     const top = currentRow.offsetTop - els.body.offsetTop;
-    els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior: 'smooth' });
+    els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior });
   }
 
   return { settle, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
