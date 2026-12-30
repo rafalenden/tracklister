@@ -30,8 +30,7 @@ struct ListedBrowser: Identifiable {
         var found = [browser(Self.safari, safari)]
         #if BROWSER_SUPPORT
         let reports = ExtensionReports()
-        // Not Firefox yet, as there is no extension for it to install.
-        found += Browser.all.filter { !$0.isFirefox }.map { browser($0.id, reports.status(in: $0.id, opened: ExtensionReports.opened($0.id))) }
+        found += Browser.all.map { browser($0.id, reports.status(in: $0.id, opened: ExtensionReports.opened($0.id))) }
         #endif
         return found.compactMap(\.self)
     }
@@ -43,6 +42,17 @@ struct ListedBrowser: Identifiable {
             }
         }
     }
+
+    /// The extension for it, inside the app, which the user has to give the browser by hand: see
+    /// `InstallSteps`. Always offered, as these browsers do not tell when it is switched off.
+    var extensionFile: URL? {
+        #if BROWSER_SUPPORT
+        Browser.all.first { $0.id == id }.flatMap { $0.isFirefox ? Browser.firefoxFile : Browser.chromeFolder }
+        #else
+        nil
+        #endif
+    }
+    var isFirefox: Bool { id == "org.mozilla.firefox" }
 
     /// Shows the extension in Safari's settings. The sandbox does not let the app open that page
     /// in other browsers, so they only come to the front.
@@ -56,15 +66,17 @@ struct ListedBrowser: Identifiable {
 }
 
 struct BrowserList: View {
+    /// Shows the steps for a browser. Not in here, as this list closes with the next click elsewhere.
+    let onInstall: (ListedBrowser) -> Void
     @State private var browsers = ListedBrowser.installed(safari: .checking)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Tracklister in Your Browsers")
                 .font(.headline)
-            ForEach(browsers) { BrowserRow(browser: $0) }
+            ForEach(browsers) { BrowserRow(browser: $0, onInstall: onInstall) }
             if browsers.contains(where: { !$0.isSafari }) {
-                Text("In other browsers, it is under **chrome://extensions**.")
+                Text("In other browsers, it is under **chrome://extensions**, and in Firefox under **about:addons**.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
@@ -72,7 +84,7 @@ struct BrowserList: View {
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 370)
         .task {
             // Something may be switched on, or a browser opened, while the list is shown.
             while !Task.isCancelled {
@@ -85,6 +97,7 @@ struct BrowserList: View {
 
 struct BrowserRow: View {
     let browser: ListedBrowser
+    let onInstall: (ListedBrowser) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -101,22 +114,28 @@ struct BrowserRow: View {
                         .accessibilityHidden(true)
                     Text(status)
                         .font(.callout)
+                        .lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 8)
-            Button(browser.isSafari ? "Settings…" : "Open") { browser.open() }
-                .accessibilityLabel(browser.isSafari ? "Safari extension settings" : "Open \(browser.name)")
+            if browser.extensionFile != nil {
+                Button("Install…") { onInstall(browser) }
+                    .accessibilityLabel("Install the extension in \(browser.name)")
+            } else {
+                Button(browser.isSafari ? "Settings…" : "Open") { browser.open() }
+                    .accessibilityLabel(browser.isSafari ? "Safari extension settings" : "Open \(browser.name)")
+            }
         }
     }
 
     private var status: String {
         switch browser.status {
-        case .on: "On"
+        case .on: browser.isSafari ? "On" : "On when last opened"
         case .off: browser.isSafari ? "Off" : "Off or not installed"
         case .checking: "Checking…"
-        case .closed(nil): "Closed. Open it to check."
-        case .closed(let lastOn?): "Closed. Last on \(lastOn.formatted(.relative(presentation: .named)))."
+        case .closed(nil): "Open it to check"
+        case .closed(let lastOn?): "Last on \(lastOn.formatted(.relative(presentation: .named)))"
         case .unknown: "Could not be checked"
         }
     }
@@ -127,5 +146,76 @@ struct BrowserRow: View {
         case .off: .orange
         case .checking, .closed, .unknown: .secondary.opacity(0.5)
         }
+    }
+}
+
+/// How to install the extension in a browser other than Safari. They only let the user do that.
+/// It stays open meanwhile, and the folder opens when the user knows what it is for.
+struct InstallSteps: View {
+    let browser: ListedBrowser
+    @Environment(\.dismiss) private var dismiss
+    @State private var justCopied = false
+
+    /// macOS cannot hand Firefox the file, and on any other page Firefox blocks it.
+    private var address: String { browser.isFirefox ? "about:addons" : "chrome://extensions" }
+    private var fileName: String { browser.extensionFile?.lastPathComponent ?? "" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(nsImage: browser.icon)
+                    .resizable()
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
+                Text("Install the Extension in \(browser.name)")
+                    .font(.headline)
+            }
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 12) {
+                GridRow {
+                    Text("1.")
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Open **\(address)** in \(browser.name).")
+                        Spacer(minLength: 8)
+                        Button(justCopied ? "Copied" : "Copy Address") {
+                            copyToClipboard(address)
+                            justCopied = true
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                if !browser.isFirefox {
+                    GridRow {
+                        Text("2.")
+                        Text("Turn on **Developer mode** on that page.")
+                    }
+                }
+                GridRow {
+                    Text(browser.isFirefox ? "2." : "3.")
+                    Text("Click **Open Folder** here, and drag **\(fileName)** from the Finder onto that page.")
+                }
+                if browser.isFirefox {
+                    GridRow {
+                        Text("3.")
+                        Text("Click **Add** when Firefox asks.")
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Text(browser.isFirefox ? "Firefox then keeps it up to date by itself." : "Leave Tracklister where it is, as \(browser.name) loads the extension from the app.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Open Folder") {
+                    if let file = browser.extensionFile { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
     }
 }

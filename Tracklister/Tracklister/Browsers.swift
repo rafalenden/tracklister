@@ -3,9 +3,10 @@
 //  Tracklister
 //
 //  Connects browsers with the app. Safari finds the extension inside the app.
-//  Other browsers get theirs from a store, and learn where the app is from a small
-//  file in a folder of theirs, which also says that only our extension may use it.
-//  The app writes that file by itself, so that there is nothing to set up.
+//  Chrome and those based on it load theirs from a folder inside the app, and Firefox
+//  gets a file that Mozilla has signed. They learn where the app is from a small file
+//  in a folder of theirs, which also says that only our extension may use it. The app
+//  writes that file by itself, so that there is nothing to set up.
 //
 
 #if BROWSER_SUPPORT
@@ -38,6 +39,19 @@ nonisolated struct Browser: Sendable {
     static let chromeExtension = "mggjpmncoapegookofpbleihlhdfhfnm"
     static let firefoxExtension = "tracklister@enden.com"
 
+    /// The extension for Chrome and those based on it. They read this folder again at every
+    /// start, so that it is updated with the app. scripts/embed.mjs puts it there, and also the
+    /// file for Firefox. A copy that was only built by Xcode has neither.
+    static var chromeFolder: URL? { inside("Browser Extension/Tracklister for Chrome", isFolder: true) }
+    /// The extension for Firefox, signed by Mozilla. Firefox copies it, and updates it by itself.
+    static var firefoxFile: URL? { inside("Browser Extension/Tracklister for Firefox.xpi", isFolder: false) }
+
+    private static func inside(_ path: String, isFolder: Bool) -> URL? {
+        guard let url = Bundle.main.resourceURL?.appending(path: path, directoryHint: isFolder ? .isDirectory : .notDirectory),
+              BrowserLinks.isInPlace(url), FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     /// How browsers name our extension when they start the app.
     static let callers = ["chrome-extension://\(chromeExtension)/", firefoxExtension]
 }
@@ -67,7 +81,7 @@ nonisolated struct BrowserLinks {
     /// that is the one opened last. To be done again whenever the app is opened: it may
     /// have been moved or updated, and there may be a new browser.
     func connect() {
-        guard let support, let program, isInPlace(program) else { return }
+        guard let support, let program, Self.isInPlace(program) else { return }
         for browser in Browser.all where isInstalled(browser) {
             do {
                 try connect(browser, with: program, in: support)
@@ -96,9 +110,9 @@ nonisolated struct BrowserLinks {
 
     /// Whether the app will still be there next time. macOS runs a download that was
     /// not moved from a temporary place, and a disk image goes away.
-    private func isInPlace(_ program: URL) -> Bool {
-        if program.path.contains("/AppTranslocation/") { return false }
-        return (try? program.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly != true
+    static func isInPlace(_ file: URL) -> Bool {
+        if file.path.contains("/AppTranslocation/") { return false }
+        return (try? file.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly != true
     }
 }
 #endif

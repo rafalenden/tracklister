@@ -102,6 +102,7 @@ struct FileScanView: View {
     @State private var isDropTargeted = false
     @State private var justCopied = false
     @State private var isShowingBrowsers = false
+    @State private var installing: ListedBrowser?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,6 +118,7 @@ struct FileScanView: View {
         .navigationTitle(model.fileName ?? "Tracklister")
         .navigationSubtitle(model.status)
         .toolbar { toolbar }
+        .sheet(item: $installing) { InstallSteps(browser: $0) }
         .fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.audio, .movie]) { result in
             if case .success(let url) = result { model.open(url) }
         }
@@ -161,12 +163,17 @@ struct FileScanView: View {
         ToolbarItem(placement: .primaryAction) {
             Button("Browsers", systemImage: "puzzlepiece.extension") { isShowingBrowsers.toggle() }
                 .help("The extension in your browsers")
-                .popover(isPresented: $isShowingBrowsers, arrowEdge: .bottom) { BrowserList() }
+                .popover(isPresented: $isShowingBrowsers, arrowEdge: .bottom) {
+                    BrowserList { browser in
+                        isShowingBrowsers = false
+                        installing = browser
+                    }
+                }
         }
     }
 }
 
-private func copyToClipboard(_ text: String) {
+func copyToClipboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
 }

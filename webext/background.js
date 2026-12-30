@@ -105,4 +105,22 @@ if (!inSafari) {
   // or switching on, and when the browser is opened, which it needs the listener for.
   ext.runtime.onStartup.addListener(() => {});
   ask({ type: 'hello' });
+  finishUpdate();
+}
+
+// Chrome loads the folder inside the app again at every start, so a new version is there once
+// the app was updated. Only this script stays the one from before, until the extension is
+// loaded anew. That is done once: `install` is for a script that Chrome does not have yet.
+function finishUpdate() {
+  const worker = globalThis.serviceWorker; // Firefox has none, and updates everything
+  if (!worker) return;
+  const { version } = ext.runtime.getManifest();
+  const note = () => ext.storage.local.set({ script: version });
+  globalThis.addEventListener('install', (event) => event.waitUntil(note()));
+  if (worker.state !== 'activated') return;
+  ext.storage.local.get('script').then(async ({ script }) => {
+    if (!script || script === version) return;
+    await note();
+    ext.runtime.reload();
+  });
 }

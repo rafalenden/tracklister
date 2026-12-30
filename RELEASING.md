@@ -19,15 +19,14 @@ Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with 
 
 | File | For |
 | --- | --- |
-| `Tracklister-<version>.zip` | Everyone: the app for Mac, with the extension for Safari in it |
-| `Tracklister-for-Chrome-<version>.zip` | Chrome, Edge and Brave: a folder for "Load unpacked" |
-| `Tracklister-for-Firefox-<version>.xpi` | Firefox 140 or newer: drag it onto a window of Firefox |
+| `Tracklister-<version>.zip` | Everyone: the app for Mac, with the extensions for all browsers in it |
+| `Tracklister-for-Firefox-<version>.xpi` | Firefox 140 or newer. The next release has it inside the app |
 
-The repository is private, so only its members can download them here. The page has copies of the files and of the release notes, without links to the code. `npm run page` builds it in `build/page` to look at, and the workflow [Page](https://github.com/rafalenden/tracklister/actions/workflows/page.yml) publishes it again, such as after a change to the notes of a release. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
+The repository is private, so only its members can download them here. The page has copies of the files and of the release notes, without links to the code. The newest app is always at [Tracklister.zip](https://rafalenden.github.io/tracklister/Tracklister.zip) too, which `enden.com/download/tracklister` leads to. `npm run page` builds the page in `build/page` to look at, and the workflow [Page](https://github.com/rafalenden/tracklister/actions/workflows/page.yml) publishes it again, such as after a change to the notes of a release. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
 
 ## Updates
 
-The app updates itself with [Sparkle](https://sparkle-project.org), together with the extension for Safari in it. Firefox updates its extension itself. The one for Chrome has to be replaced by hand. Copies that are installed keep looking at the same address, so the page must not move.
+The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the same address, so the page must not move.
 
 Sparkle only accepts files that are signed with our key, whose public half is `SUPublicEDKey` in the app's `Info.plist`. A build for the Mac App Store has to go without Sparkle.
 

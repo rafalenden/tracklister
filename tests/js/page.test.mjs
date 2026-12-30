@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
+import { signedForFirefox } from '../../scripts/embed.mjs';
 import { FIREFOX_ID, PAGE } from '../../scripts/extensions.mjs';
 import { appcastOf, notesOf, pageOf, signer, updatesOf } from '../../scripts/page.mjs';
 
@@ -25,20 +26,15 @@ describe('the page with the downloads', () => {
     assert.deepEqual(notesOf(null), []);
   });
 
-  test('offers the newest version, and older ones below it', () => {
-    const page = pageOf([release('1.2.0'), release('1.1.0')]);
+  test('has one download, and all files of older versions', () => {
+    const page = pageOf([release('1.2.0', { assets: files('1.2.0', ['Tracklister-V.zip', 'Tracklister-for-Firefox-V.xpi']) }), release('1.1.0')]);
     const links = [...page.matchAll(/href="(files\/[^"]+)"/g)].map(([, path]) => path);
-    assert.deepEqual(links, ['1.2.0', '1.1.0'].flatMap((v) => [`files/${v}/Tracklister-${v}.zip`, `files/${v}/Tracklister-for-Firefox-${v}.xpi`, `files/${v}/Tracklister-for-Chrome-${v}.zip`]));
+    assert.deepEqual(links, ['files/1.2.0/Tracklister-1.2.0.zip', ...['.zip', '-F.xpi', '-C.zip'].map((end) => `files/1.1.0/Tracklister${end.replace(/-(.)\./, (_, x) => ({ F: '-for-Firefox-1.1.0.', C: '-for-Chrome-1.1.0.' })[x]).replace(/^\.zip/, '-1.1.0.zip')}`)]);
     assert.match(page, /Version 1\.2\.0, 30 December 2026/);
     assert.match(page, /1\.2 MB/);
     assert.match(page, /Show &lt;b&gt; &amp; more/);
-    assert.doesNotMatch(page, /github/i);
-  });
-
-  test('says so when Mozilla has not signed the file yet', () => {
-    const page = pageOf([release('1.2.0', { assets: files('1.2.0', ['Tracklister-V.zip', 'Tracklister-for-Chrome-V.zip']) })]);
-    assert.equal(page.match(/Not there yet/g).length, 1);
-    assert.doesNotMatch(page, /\.xpi|Older versions|undefined/);
+    assert.doesNotMatch(page, /github|undefined/i);
+    assert.doesNotMatch(pageOf([release('1.2.0')]), /Older versions/);
   });
 
   test('tells the app of the newest version, signed so that it accepts it', () => {
@@ -69,5 +65,19 @@ describe('the page with the downloads', () => {
     assert.equal(feed, `${PAGE}appcast.xml`);
     assert.equal(Buffer.from(key, 'base64').length, 32);
     assert.ok(read('webext/setup.html').includes(`href="${PAGE}"`));
+    // The app looks for what embed.mjs puts into it.
+    const [, folder, file] = read('Tracklister/Tracklister/Browsers.swift').match(/inside\("([^"]+)", isFolder: true[^]*inside\("([^"]+)", isFolder: false/);
+    const embed = read('scripts/embed.mjs');
+    for (const path of [folder, file]) assert.ok(embed.includes(path.split('/').map((part) => `'${part}'`).join(', ')), path);
+  });
+
+  test('gives the app the file for Firefox only if it is the right one', async () => {
+    const answer = (hash) => async (url) => url.endsWith('updates.json')
+      ? Response.json({ addons: { [FIREFOX_ID]: { updates: [{ update_link: `${PAGE}x.xpi`, update_hash: hash }] } } })
+      : new Response(url === `${PAGE}x.xpi` ? 'signed' : null);
+    const { createHash } = await import('node:crypto');
+    assert.equal(String(await signedForFirefox(answer(`sha256:${createHash('sha256').update('signed').digest('hex')}`))), 'signed');
+    await assert.rejects(signedForFirefox(answer('sha256:other')), /is not the file/);
+    await assert.rejects(signedForFirefox(async () => new Response('', { status: 404 })), /HTTP 404/);
   });
 });

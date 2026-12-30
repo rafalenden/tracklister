@@ -200,3 +200,42 @@ describe('the setup page', () => {
     }
   });
 });
+
+// What Chrome does with a new version in a folder that it has loaded: the manifest is the new
+// one at once, this script the one from before until the extension is loaded anew.
+describe('background.js after the app brought a new version', () => {
+  async function start({ stored, state = 'activated' }) {
+    const store = { ...stored };
+    const events = {};
+    let reloads = 0;
+    const silent = { addListener() {} };
+    const port = { onMessage: silent, onDisconnect: silent, postMessage() {}, disconnect() {} };
+    run(readWebext('background.js'), {
+      globalThis: {
+        serviceWorker: { state },
+        addEventListener: (name, fn) => (events[name] = fn),
+        chrome: {
+          runtime: { getURL: (path) => `chrome-extension://1/${path}`, getManifest: () => ({ version: '2.0.0' }), reload: () => (reloads += 1), connectNative: () => port, onMessage: silent, onInstalled: silent, onStartup: silent },
+          storage: { local: { get: async (key) => ({ [key]: store[key] }), set: async (items) => void Object.assign(store, items) } },
+          action: { onClicked: silent },
+        },
+      },
+      setTimeout: () => 0,
+      clearTimeout() {},
+    });
+    if (state !== 'activated') { let done; events.install({ waitUntil: (x) => (done = x) }); await done; }
+    await settle();
+    return { store, reloads };
+  }
+
+  test('loads the extension anew, once', async () => {
+    const first = await start({ stored: { script: '1.0.0' } });
+    assert.deepEqual(first, { store: { script: '2.0.0' }, reloads: 1 });
+    assert.equal((await start({ stored: first.store })).reloads, 0);
+  });
+
+  test('leaves a new script and one that is up to date alone', async () => {
+    assert.deepEqual(await start({ stored: { script: '1.0.0' }, state: 'parsed' }), { store: { script: '2.0.0' }, reloads: 0 });
+    assert.equal((await start({ stored: {} })).reloads, 0);
+  });
+});

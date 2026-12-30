@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Builds what a release has to download, into build/release:
 #
-#   Tracklister-<version>.zip             the app for Mac, with the extension for Safari in it
-#   Tracklister-for-Chrome-<version>.zip  a folder for Chrome's "Load unpacked"
+#   Tracklister-<version>.zip  the app for Mac, with the extensions for all browsers in it
 #
 # The Release workflow runs this on a Mac of GitHub's, which has no Apple account in Xcode.
 # So Xcode only builds, and the app is signed here, with the "Developer ID Application"
@@ -48,6 +47,8 @@ if ! xcodebuild -project Tracklister/Tracklister.xcodeproj -scheme Tracklister -
 fi
 app=$work/Tracklister.app
 ditto "$work/Tracklister.xcarchive/Products/Applications/Tracklister.app" "$app"
+
+node scripts/embed.mjs "$app"
 
 # sign <bundle> <entitlements in the project> <profile>
 sign() {
@@ -97,11 +98,7 @@ else
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
-rm -f "$out/Tracklister-$label.zip" "$out/Tracklister-for-Chrome-$label.zip"
+rm -f "$out/Tracklister-$label.zip"
 ditto -c -k --keepParent "$app" "$out/Tracklister-$label.zip"
 
-npm run --silent extensions > /dev/null
-cp -R build/extensions/chrome "$work/Tracklister for Chrome"
-(cd "$work" && zip -q -X -r "$out/Tracklister-for-Chrome-$label.zip" 'Tracklister for Chrome' -x '*.DS_Store')
-
-ls -l "$out"/Tracklister*-"$label".zip
+ls -l "$out/Tracklister-$label.zip"

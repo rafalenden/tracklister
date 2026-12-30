@@ -16,12 +16,19 @@ After a change, run `npm run extensions` again, reload the extension, and then t
 
 The extension is only for people we give it to: it is listed in no store.
 
-## Before the first release
+## How people get it
 
-- The app has to be available outside the Mac App Store, signed with a Developer ID and notarised, as the App Store version goes without browser support. **Check first that ShazamKit still answers in that build.** So far it was only seen with a development build.
-- The privacy policy has to cover the extension: it gives the audio of the page to the app, and the app sends Shazam a fingerprint of it. The extension also sends the artist and title of songs that have no cover to Apple's iTunes search, to find one.
+- **Safari:** it is in the app.
+- **Chrome and those based on it:** it is in the app too, as the folder `Contents/Resources/Browser Extension/Tracklister for Chrome`, which `scripts/embed.mjs` puts there. In the app's list of browsers, **Install…** says what to do with it, and shows it in the Finder. It is loaded as an unpacked extension, which Chrome reads again at every start. The background script then loads the extension anew once, as Chrome would keep the old one (`finishUpdate` in `background.js`).
+- **Firefox:** the app has the newest file that Mozilla had signed when it was built, and **Install…** says what to do with it. It has to be dropped onto `about:addons`: macOS does not hand such a file to Firefox, and on other pages Firefox blocks it.
+
+A copy that was only built by Xcode has neither. `node scripts/embed.mjs <app>` puts them in, and the app has to be signed again after it.
+
+The privacy policy still has to cover the extension: it gives the audio of the page to the app, and the app sends Shazam a fingerprint of it. The extension also sends the artist and title of songs that have no cover to Apple's iTunes search, to find one.
 
 ## Chrome Web Store
+
+Not used so far. What it would take:
 
 Reviewed like any other, as the rules are the same for private items.
 

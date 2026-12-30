@@ -46,8 +46,7 @@ export default {
       '@semantic-release/github',
       {
         assets: [
-          { path: 'build/release/Tracklister-[0-9]*.zip', label: 'Tracklister for Mac, with the Safari extension' },
-          { path: 'build/release/Tracklister-for-Chrome-*.zip', label: 'Extension for Chrome, Edge and Brave' },
+          { path: 'build/release/Tracklister-[0-9]*.zip', label: 'Tracklister for Mac, with the extensions for all browsers' },
         ],
         successComment: false,
         failComment: false,
