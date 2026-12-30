@@ -94,7 +94,8 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
   // Of a scan that can be carried on with.
   function showUnfinished(run, entries, note) {
     ui.setStatus(`${entries.length} tracks (${note})`);
-    ui.setActions([...goOn(run), ...(entries.length ? [{ ...copyAction(() => entries), primary: false }] : [])]);
+    // Short, so that the three fit on one line over a small cover.
+    ui.setActions([...goOn(run), ...(entries.length ? [{ ...copyAction(() => entries), label: 'Copy list', primary: false }] : [])]);
   }
 
   // When the scan cannot go on.

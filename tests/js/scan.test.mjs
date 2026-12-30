@@ -566,7 +566,7 @@ describe('scanning', () => {
     const s = await setup({ identify: async (_msg, n) => (n === 5 ? { ok: false, error: 'blip' } : song()) });
     await s.api.scan(track);
     assert.equal(s.panel.status, '1 tracks (1 samples failed)');
-    assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy tracklist']);
+    assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy list']);
     assert.equal(s.storage.data[KEY].complete, false);
     assert.equal(s.storage.data[KEY].samples.length, 39);
   });
@@ -711,7 +711,7 @@ describe('scanning', () => {
       press(s, 'Stop');
       // Without waiting for anything.
       assert.equal(s.panel.status, '1 tracks (stopped early)');
-      assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy tracklist']);
+      assert.deepEqual(s.labels(), ['Continue', 'Start over', 'Copy list']);
       assert.equal(closed.length, 1);
       await settle();
       assert.equal(s.storage.data[KEY].complete, false);

@@ -131,11 +131,11 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     .colors ::-webkit-color-swatch { border: 0; opacity: 0; }
     .colors ::-moz-color-swatch { border: 0; opacity: 0; }
     .status.wrap { white-space: normal; user-select: text; font-size: 11px; }
-    .actions { display: flex; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding: 12px 16px; border-top: 1px solid #2c2c2c; }
     .actions:empty { display: none; }
     /* An action stays as wide as the label it came with, whatever it says later
        ("Copied"), so the ones beside it do not move. */
-    .actions button { display: grid; }
+    .actions button { display: grid; white-space: nowrap; }
     .actions button::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; }
   `;
 

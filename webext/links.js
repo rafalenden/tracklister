@@ -65,7 +65,7 @@ globalThis.tracklisterLinks = ({ prefs, fmtTime }) => {
     onClick: async (btn) => {
       await copyText(toText(entries(), timeOf), btn);
       btn.textContent = 'Copied';
-      setTimeout(() => (btn.textContent = 'Copy tracklist'), 1500);
+      setTimeout(() => (btn.textContent = btn.dataset.label), 1500);
     },
   });
 

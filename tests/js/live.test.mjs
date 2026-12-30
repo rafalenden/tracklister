@@ -69,7 +69,7 @@ describe('a live stream', () => {
     assert.equal(s.panel.options.timeOf, clockTime);
     assert.match(clockTime(NOW), /^\d{1,2}[:.]\d{2}/);
     let copied;
-    const button = { ownerDocument: { defaultView: { navigator: { clipboard: { writeText: async (text) => (copied = text) } } } } };
+    const button = { dataset: {}, ownerDocument: { defaultView: { navigator: { clipboard: { writeText: async (text) => (copied = text) } } } } };
     assert.deepEqual(s.labels(), ['Copy tracklist']);
     await s.panel.actions[0].onClick(button);
     const [first, second] = s.panel.entries;
