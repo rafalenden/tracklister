@@ -99,4 +99,10 @@ if (!inSafari) {
     if (reason === 'install') showSetup();
   });
   ext.action.onClicked.addListener(showSetup);
+
+  // The app lists the browsers that the extension is on in. It cannot look into them, but it
+  // notes which one starts it. So that is done whenever this script starts: after installing
+  // or switching on, and when the browser is opened, which it needs the listener for.
+  ext.runtime.onStartup.addListener(() => {});
+  ask({ type: 'hello' });
 }

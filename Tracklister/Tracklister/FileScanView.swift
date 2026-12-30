@@ -8,7 +8,6 @@
 
 import AppKit
 import Observation
-import SafariServices
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -102,6 +101,7 @@ struct FileScanView: View {
     @State private var isChoosingFile = false
     @State private var isDropTargeted = false
     @State private var justCopied = false
+    @State private var isShowingBrowsers = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -159,10 +159,9 @@ struct FileScanView: View {
                 .help("Open a set")
         }
         ToolbarItem(placement: .primaryAction) {
-            Button("Safari Extension Settings…", systemImage: "safari") {
-                SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { _ in }
-            }
-            .help("Safari extension settings")
+            Button("Browsers", systemImage: "puzzlepiece.extension") { isShowingBrowsers.toggle() }
+                .help("The extension in your browsers")
+                .popover(isPresented: $isShowingBrowsers, arrowEdge: .bottom) { BrowserList() }
         }
     }
 }

@@ -38,6 +38,7 @@ nonisolated enum NativeHost {
     static func run(for caller: String) -> Never {
         // The browser has checked this as well, against the file in its folder.
         guard Browser.callers.contains(caller) else { exit(EXIT_FAILURE) }
+        ExtensionReports().noteCaller()
         serve()
     }
 

@@ -6,20 +6,24 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 // Loads background.js as Chrome or Firefox does. `app` is called for every connection and
 // gives what to do with a message that is sent over it: `reply` answers, `die` ends it.
-function setup(app, { os = 'mac' } = {}) {
+function setup(app, { os = 'mac', scheme = 'chrome-extension' } = {}) {
   const event = () => {
     const listeners = [];
-    return { addListener: (fn) => listeners.push(fn), fire: (...args) => listeners.forEach((fn) => fn(...args)) };
+    return { listeners, addListener: (fn) => listeners.push(fn), fire: (...args) => listeners.forEach((fn) => fn(...args)) };
   };
-  const events = { onMessage: event(), onInstalled: event(), onClicked: event() };
+  const events = { onMessage: event(), onInstalled: event(), onStartup: event(), onClicked: event() };
+  // What it tells the app by itself while it is loaded.
+  const reports = [];
+  let loading = true;
   const connections = [];
   const opened = [];
   const timers = [];
   const runtime = {
-    getURL: (path) => `chrome-extension://1/${path}`,
+    getURL: (path) => `${scheme}://1/${path}`,
     getPlatformInfo: async () => ({ os }),
     onMessage: events.onMessage,
     onInstalled: events.onInstalled,
+    onStartup: events.onStartup,
     connectNative(name) {
       const port = { name, onMessage: event(), onDisconnect: event(), closed: false, sent: [], disconnect: () => (port.closed = true) };
       const die = (message) => {
@@ -28,6 +32,11 @@ function setup(app, { os = 'mac' } = {}) {
         port.error = { message };
         port.onDisconnect.fire(port);
       };
+      if (loading) {
+        port.postMessage = (msg) => port.sent.push(msg);
+        reports.push(port);
+        return port;
+      }
       const handle = app({ number: connections.push(port), reply: (msg) => port.closed || port.onMessage.fire(msg), die });
       port.postMessage = (msg) => {
         if (port.closed) throw new Error('The port is closed');
@@ -44,8 +53,11 @@ function setup(app, { os = 'mac' } = {}) {
     setTimeout: (fn, ms) => timers.push({ fn, ms }) && timers.at(-1),
     clearTimeout: (timer) => timers.includes(timer) && timers.splice(timers.indexOf(timer), 1),
   });
+  // No app answers that, also not when it is sent once more. The tests begin after it.
+  for (const port of reports) port.onDisconnect.fire(port);
+  loading = false;
   const ask = (msg) => new Promise((resolve) => events.onMessage.fire(msg, null, resolve));
-  return { ask, events, connections, opened, timers };
+  return { ask, events, reports, connections, opened, timers };
 }
 
 describe('background.js in other browsers', () => {
@@ -131,6 +143,19 @@ describe('background.js in other browsers', () => {
     assert.equal(b.connections[0].closed, true);
     assert.deepEqual(await answer, { ok: true });
     assert.equal(b.connections.length, 2);
+  });
+
+  test('the app is told that the extension is on whenever the browser is opened', () => {
+    const b = setup(() => () => {});
+    assert.deepEqual(b.reports[0].sent.map((msg) => msg.type), ['hello']);
+    // Without a listener the browser does not start the script by itself.
+    assert.equal(b.events.onStartup.listeners.length, 1);
+  });
+
+  test('Safari does not have to tell the app, which can ask it', () => {
+    const b = setup(() => () => {}, { scheme: 'safari-web-extension' });
+    assert.equal(b.reports.length, 0);
+    assert.equal(b.events.onStartup.listeners.length, 0);
   });
 
   test('the setup page opens once after installing, and from the button', async () => {

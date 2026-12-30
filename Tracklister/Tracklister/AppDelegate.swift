@@ -13,8 +13,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = ScanModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // The storyboard window is reused for the file scanner; the Safari
-        // extension is reached from a button inside it.
+        // The storyboard window is reused for the file scanner; the browsers and
+        // their extension are listed behind a button inside it.
         guard let window = NSApp.windows.first else { return }
         let host = NSHostingController(rootView: FileScanView(model: model))
         // The view names the window and fills its toolbar.

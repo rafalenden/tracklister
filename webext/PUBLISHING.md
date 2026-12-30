@@ -34,7 +34,7 @@ Edge, Brave, Arc and Vivaldi can install it from the store too. On the Mac, Brav
 | Field | Answer |
 |---|---|
 | Single purpose | Shows the tracklist of a DJ set on its SoundCloud, YouTube or Mixcloud page |
-| `nativeMessaging` | The Tracklister app for Mac recognises the songs. The extension sends it the audio of the page and gets the names back |
+| `nativeMessaging` | The Tracklister app for Mac recognises the songs. The extension sends it the audio of the page and gets the names back. It also tells the app that it is on, which lists the browsers that have it |
 | `storage`, `unlimitedStorage` | Keeps finished tracklists and settings on the computer. A list can take over 100 KB |
 | `soundcloud.com`, `www.youtube.com`, `www.mixcloud.com` | The only pages it works on: it finds the audio of the set there and shows the list |
 | Remote code | No |

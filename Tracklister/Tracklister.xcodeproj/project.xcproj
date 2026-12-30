@@ -26,6 +26,8 @@
         { "path": "MediaKeys.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "NativeHost.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         { "path": "Browsers.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "ExtensionStatus.swift", "target-membership": [ "Tracklister/compile-sources" ] },
+        { "path": "BrowserList.swift", "target-membership": [ "Tracklister/compile-sources" ] },
         {
           "kind": "variant-group",
           "name": "Main.storyboard",

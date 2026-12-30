@@ -21,6 +21,9 @@ enum Main {
     static func main() {
         #if DEBUG
         if CommandLine.arguments.dropFirst().first == "--safari-status" {
+            for browser in ListedBrowser.installed(safari: .unknown) where !browser.isSafari {
+                print("\(browser.name): \(browser.status)")
+            }
             SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { state, error in
                 if let state {
                     print("Tracklister Safari extension enabled = \(state.isEnabled)")
