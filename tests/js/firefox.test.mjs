@@ -34,6 +34,11 @@ async function pretend({ versions = null, valid = true, slow = 1, status = 'publ
       versions = [...(versions ?? []), '0.3.0'];
       return answer(200, {});
     }
+    if (path === `/addons/addon/${FIREFOX_ID}/` && request.method === 'PATCH') {
+      assert.match(request.headers['content-type'], /^multipart\/form-data; boundary=/);
+      assert.match(body, /name="icon"; filename="icon.png"\r\nContent-Type: image\/png\r\n\r\nthe icon/);
+      return answer(200, {});
+    }
     if (path === `/addons/addon/${FIREFOX_ID}/versions/`) {
       assert.match(request.url, /filter=all_with_unlisted/);
       if (!versions) return answer(404, { detail: 'Not found.' });
@@ -82,6 +87,12 @@ describe('signing the extension for Firefox', () => {
     server.close();
     const off = await pretend({ versions: ['0.3.0'], status: 'disabled' });
     await assert.rejects(off.amo().sign(zip, '0.3.0'), /turned version 0\.3\.0 off/);
+  });
+
+  test('gives Mozilla the icon for its own pages', async () => {
+    const { asked, amo } = await pretend({ versions: ['0.3.0'] });
+    await amo().icon(Buffer.from('the icon'));
+    assert.deepEqual(asked, [`PATCH /addons/addon/${FIREFOX_ID}/`]);
   });
 
   test('tells a wrong key from a right one', async () => {

@@ -67,6 +67,13 @@ export function mozilla({ key, secret, api = 'https://addons.mozilla.org/api/v5/
 
   return {
     check: () => read('accounts/profile/'),
+    // The picture on Mozilla's own pages, which it does not take from the extension. Its
+    // page to edit it leaves that out for one that is not listed.
+    async icon(png) {
+      const body = new FormData();
+      body.set('icon', new File([png], 'icon.png', { type: 'image/png' }));
+      await ask(`addons/addon/${FIREFOX_ID}/`, { method: 'PATCH', body });
+    },
     // The signed file. A version can only be handed in once, so one that is there already
     // is only waited for.
     async sign(zip, version) {
@@ -94,6 +101,8 @@ async function run() {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, signed);
   console.log(`Signed: ${file}`);
+  // Only the developer sees it, so a release does not fail over it.
+  await amo.icon(readFileSync(join(root, 'webext', 'images', 'icon-128.png'))).catch(({ message }) => console.warn(`Mozilla did not take the icon. ${message}`));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
