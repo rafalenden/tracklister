@@ -51,7 +51,7 @@ Drop an audio or video file onto the window to get its tracklist, and play the s
 
 <p><picture>
   <source srcset="docs/app-dark.webp" media="(prefers-color-scheme: dark)">
-  <img src="docs/app-light.webp" alt="The Mac app: drop a set onto the window, see every song with its start time and tempo, click a song to play the set from there, and copy the tracklist as plain text">
+  <img src="docs/app-light.webp" alt="The Mac app with the tracklist of a recording, every song with its tempo and start time. The song that plays is marked, and the player is at the bottom">
 </picture></p>
 
 | Key | Action |
