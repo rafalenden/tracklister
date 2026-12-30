@@ -119,6 +119,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs }) 
     tempo: globalThis.tracklisterTempoChart({
       el, prefs, waveform,
       color: '#c0c3f7',
+      range: [0.5, 0.84], // below the tops of nearly all bars
       timeLabel: {
         style: 'padding: 2px 4px; border-radius: 4px; background: #121212; font: 500 11px/1.4 Menlo, Monaco, Consolas, "Courier New", monospace; -webkit-font-smoothing: antialiased;',
         above: 24,

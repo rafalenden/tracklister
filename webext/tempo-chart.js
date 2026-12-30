@@ -8,6 +8,9 @@
 //                      pixels of it were played
 //   color              of the site as #rrggbb. The line has it until the user picks another, or
 //                      'rainbow'.
+//   range              where the line runs, from the fastest to the slowest part of a set, as parts of
+//                      the height of the waveform: [top, bottom]. Without it that is the upper half,
+//                      as the comments on SoundCloud are in the lower one.
 //   timeLabel          the site's own label for the time: { style, above, place }, its CSS, so that
 //                      the tempo looks like it, and if it follows the pointer, how many pixels
 //                      above that it begins. The tempo then stays on top of it and in line. Or a
@@ -15,13 +18,10 @@
 // The user can also switch it off, see prefs in content.js.
 'use strict';
 
-globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, timeLabel }) => {
+globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16, 0.5], timeLabel }) => {
   const SMALLEST = 6; // BPM from top to bottom at least, or a steady set would look wild
   const GAP = 5 * 60; // seconds without a beat that the line is not drawn across
   const STEP = 30; // seconds between the points of the line in an intro or outro without a beat
-  // Where the line runs, as parts of the height: over the upper half, where the bars are.
-  // The comments are in the lower one.
-  const [TOP, BOTTOM] = [0.16, 0.5];
   // The bars that are drawn here are low, and it would hide their tops there. So it is at the very
   // bottom of them where the set is slowest, and goes up to here.
   const HIGHEST = 0.42;
@@ -126,7 +126,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, timeLabel }) =
     hiddenAt = (x) => Math.max(0, width + beside - x);
     // The round ends of the line touch the edges of the waveform from the inside.
     xOf = (time) => Math.min(end - WIDTH / 2, Math.max(WIDTH / 2, (time / duration) * width));
-    const [top, bottom] = bar ? [HIGHEST, 1 - WIDTH / 2 / height] : [TOP, BOTTOM];
+    const [top, bottom] = bar ? [HIGHEST, 1 - WIDTH / 2 / height] : range;
     // While it makes room for a faster or slower part, that one waits at the edge.
     yOf = (bpm) => (top + Math.min(1, Math.max(0, (now.top - bpm) / now.span)) * (bottom - top)) * height;
   }

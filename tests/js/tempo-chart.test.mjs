@@ -29,7 +29,7 @@ function node(cls = '', width = 0, height = 0) {
 }
 
 // `still` is for users who want no motion.
-function setup({ still = false, timeLabel } = {}) {
+function setup({ still = false, timeLabel, range } = {}) {
   const made = [];
   let waiting = [];
   let clock = 5000;
@@ -42,7 +42,7 @@ function setup({ still = false, timeLabel } = {}) {
   });
   const el = (_tag, cls, text) => Object.assign(node(cls ?? ''), { textContent: text ?? '' });
   const prefs = { tempoLine: true, tempoColor: null };
-  const chart = shared.tracklisterTempoChart({ el, prefs, timeLabel, color: '#ff5500', waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width, bar: page.bar } });
+  const chart = shared.tracklisterTempoChart({ el, prefs, timeLabel, range, color: '#ff5500', waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width, bar: page.bar } });
   const host = () => page.box.children[0];
   const inside = () => host().shadow.children[1];
   const part = (name) => inside().children[['bars', 'played', 'ahead', 'mask', 'dot', 'says'].indexOf(name)];
@@ -155,6 +155,11 @@ describe('the tempo chart', () => {
     c.show(course([0, 130], [100, 140], [500, 140], [1000, 130]), 1000);
     assert.equal(c.line(), 'M2.5 50.0L100.0 16.0M500.0 16.0M997.5 50.0');
     assert.equal(c.host().attributes['aria-label'], 'Tempo of the set: 130 to 140 BPM');
+  });
+  test('runs lower where the site says so', () => {
+    const c = setup({ range: [0.5, 0.84] });
+    c.show(course([0, 130], [100, 140], [500, 140], [1000, 130]), 1000);
+    assert.equal(c.line(), 'M2.5 84.0L100.0 50.0M500.0 50.0M997.5 84.0');
   });
   test('goes from the first bar to the end of the last, though the samples do not', () => {
     const c = setup();
