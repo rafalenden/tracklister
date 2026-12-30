@@ -120,6 +120,8 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     let following = null;
     // Whether the panel is being turned over.
     let turning = false;
+    // Whether the page is one that starts with its cover on show, whatever was chosen last.
+    let ownSide = false;
 
     // Outside the shadow root, so it counts for whatever document the panel is in.
     host.append(el('style', null, pageStyle));
@@ -141,25 +143,34 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       flip.setAttribute('aria-label', flip.title);
     };
     showFlip(prefs.flipped);
+    const showSide = (flipped) => {
+      turning = false;
+      pointed = false;
+      showFlip(flipped);
+      panel.classList.remove('turning');
+      panel.style.clipPath = '';
+      fit(true);
+      // Lets the corner fold over again from nothing.
+      flip.getBoundingClientRect();
+      flip.classList.remove('turning');
+    };
+    // For the page that the panel is on now: the cover comes first, and turning the panel
+    // over counts for this page only. Otherwise it is as the user left it on the last one.
+    function coverFirst(on) {
+      ownSide = on;
+      const flipped = on || prefs.flipped;
+      if (turning || flipped !== panel.classList.contains('flipped')) showSide(flipped);
+    }
     // The page on top is turned: the panel, or the cover with the panel under it.
     const turn = () => {
       if (turning) return;
       land();
       const toCover = !panel.classList.contains('flipped');
-      prefs.flipped = toCover;
-      savePrefs();
-      const done = () => {
-        turning = false;
-        pointed = false;
-        showFlip(toCover);
-        panel.classList.remove('turning');
-        panel.style.clipPath = '';
-        fit(true);
-        // Lets the corner fold over again from nothing.
-        flip.getBoundingClientRect();
-        flip.classList.remove('turning');
-      };
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+      if (!ownSide) {
+        prefs.flipped = toCover;
+        savePrefs();
+      }
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return showSide(toCover);
       const fold = flip.offsetWidth;
       const width = panel.offsetWidth;
       const height = toCover ? panel.offsetHeight : cover.getBoundingClientRect().height;
@@ -170,7 +181,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
         if (!turning || !paper.isConnected) return;
         start ??= now;
         const t = Math.min(1, (now - start) / 700);
-        if (t === 1) return done();
+        if (t === 1) return showSide(toCover);
         const look = turnPage(width, height, fold, t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2);
         panel.style.clipPath = toCover ? look.flat : look.uncovered;
         paper.style.clipPath = look.back;
@@ -438,7 +449,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       cover = null;
     }
 
-    return { settle, remove };
+    return { settle, remove, coverFirst };
   }
 
   return { STYLE, layOut };

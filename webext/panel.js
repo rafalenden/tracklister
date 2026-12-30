@@ -376,6 +376,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
   }
 
   const settle = () => host && layout.settle();
+  const coverFirst = (on) => host && layout.coverFirst?.(on);
 
   function unmount() {
     host?.remove();
@@ -593,5 +594,5 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior });
   }
 
-  return { settle, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
+  return { settle, coverFirst, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
 };

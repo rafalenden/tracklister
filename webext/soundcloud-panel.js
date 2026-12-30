@@ -111,6 +111,7 @@ globalThis.tracklisterSoundCloudPanel = (shared) => {
   }
 
   return {
+    coverFirst: true,
     ...globalThis.tracklisterCoverPanel({ ...shared, round: 10, pageStyle, look, viewBottom }),
     tempo: globalThis.tracklisterTempoChart({ el: shared.el, prefs: shared.prefs, waveform, color: () => '#ff5500' }),
   };

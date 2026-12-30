@@ -19,7 +19,7 @@ Finds out what was played in a DJ set. Open a set on [SoundCloud](https://soundc
 - **Live streams** – on YouTube, songs are listed as they play
 - **Saved lists** – a set that was scanned before shows its list at once
 
-On SoundCloud and Mixcloud, anything under 10 minutes is probably a single song and is only scanned when you ask. On YouTube, the list is there on videos that look like a set, by their title, their channel or the songs in them.
+On SoundCloud and Mixcloud, anything under 10 minutes is probably a single song and is only scanned when you ask. A single song on SoundCloud shows its cover: click the corner to turn it over to the tracklist. On YouTube, the list is there on videos that look like a set, by their title, their channel or the songs in them.
 
 ### On YouTube
 

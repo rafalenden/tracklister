@@ -113,6 +113,8 @@
   //                           picks another, heading is over its settings in place of "Waveform", and
   //                           loudness is whether it needs levels, as the page has no waveform (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
+  //   coverFirst              whether a single song shows its cover until the panel is
+  //                           turned over (optional)
   //   listeningNote           added to what the panel says before the first song (optional)
 
   // Whether there is a saved tracklist for the track with this id.
@@ -183,9 +185,10 @@
 
   function start(track) {
     current = track;
+    const single = !track.live && track.duration / 1000 < CFG.autoMinDuration;
     if (track.live) {
       listen(track);
-    } else if (track.duration / 1000 >= CFG.autoMinDuration) {
+    } else if (!single) {
       scan(track);
     } else {
       // Probably a single song: only scanned when asked.
@@ -193,6 +196,7 @@
       ui.showMessage('This looks like a single track, not a set.');
       ui.setActions([{ label: 'Identify anyway', primary: true, onClick: () => scan(track) }]);
     }
+    ui.coverFirst(single && !!site.coverFirst);
   }
 
   const jump = (sec) => current && seekTo(sec, current);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { loadContent } from './load.mjs';
+import { fakeStorage, loadContent } from './load.mjs';
 
 function node({ name = 'div', width = 336, height = width, flow = 'column', children = [] } = {}) {
   const self = { localName: name, flow, children, getBoundingClientRect: () => ({ width, height }) };
@@ -74,5 +74,67 @@ describe('turning the page', () => {
     assert.match(uncovered, /^path\("M0.0 0.0L300.0 0.0L300.0 200.0L0.0 200.0/);
     const numbers = flat.match(/-?[\d.]+/g).map(Number);
     assert.ok(numbers.filter((_, i) => i % 2 === 0).every((x) => Math.abs(x) < 0.1), flat);
+  });
+});
+
+describe('a single song on SoundCloud', () => {
+  test('starts with its cover on show, and a set as it was left', async () => {
+    const asked = async (location, page) => {
+      const { site, ui, onPage } = await loadContent({ location: new URL(location), window: { addEventListener() {}, removeEventListener() {} } });
+      const calls = [];
+      Object.assign(site, { loadTrack: async () => page, leave() {} });
+      Object.assign(ui, { setStatus() {}, showMessage() {}, setActions() {}, coverFirst: (on) => calls.push(on) });
+      await onPage();
+      return calls;
+    };
+    assert.deepEqual(await asked('https://soundcloud.com/dj/song', { id: 1, duration: 4 * 60e3 }), [true]);
+    assert.deepEqual(await asked('https://soundcloud.com/dj/set', { id: 1, duration: 60 * 60e3 }), [false]);
+    assert.deepEqual(await asked('https://www.mixcloud.com/dj/song/', { id: 1, duration: 4 * 60e3 }), [false]);
+  });
+
+  test('can be turned over to the tracklist, which changes nothing for sets', async () => {
+    const box = (tag) => {
+      const classes = new Set();
+      const listeners = {};
+      return {
+        tag, listeners, style: {}, append() {}, setAttribute() {}, getBoundingClientRect: () => ({}),
+        addEventListener: (type, fn) => (listeners[type] = fn),
+        classList: {
+          contains: (name) => classes.has(name),
+          remove: (name) => classes.delete(name),
+          toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)),
+        },
+      };
+    };
+    const storage = fakeStorage();
+    const { site, prefs } = await loadContent({
+      storage,
+      document: { cookie: '', querySelector: () => null, querySelectorAll: () => [], createElement: box },
+      MutationObserver: class { observe() {} },
+      matchMedia: () => ({ matches: true }), // turns at once
+    });
+    const [panel, parts] = [box('div'), []];
+    const { coverFirst } = site.layOut({ host: box('div'), root: { append: (...all) => parts.push(...all) }, els: { panel } });
+    const [corner] = parts;
+    const shown = () => [panel.classList.contains('flipped') ? 'cover' : 'list', corner.title];
+    const [cover, list] = [['cover', 'Show tracklist'], ['list', 'Show cover']];
+
+    coverFirst(true);
+    assert.deepEqual(shown(), cover);
+    corner.listeners.click();
+    assert.deepEqual(shown(), list);
+    assert.equal(prefs.flipped, false);
+    assert.equal(storage.data.prefs, undefined);
+    // The next song has its cover on show again, and a set after that its list.
+    coverFirst(true);
+    assert.deepEqual(shown(), cover);
+    coverFirst(false);
+    assert.deepEqual(shown(), list);
+    // Turned over there, it stays so.
+    corner.listeners.click();
+    assert.deepEqual(shown(), cover);
+    assert.equal(storage.data.prefs.flipped, true);
+    coverFirst(false);
+    assert.deepEqual(shown(), cover);
   });
 });
