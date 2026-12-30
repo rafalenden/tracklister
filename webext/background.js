@@ -82,9 +82,11 @@ const ask = inSafari
   ? (msg) => ext.runtime.sendNativeMessage('application.id', msg)
   : (msg) => new Promise((resolve) => send({ msg, resolve }));
 
-// `hello` only asks whether the app is there.
+// `hello` only asks whether the app is there, `update` for the newest version if that is newer
+// than the app, and `openApp` opens it. Older apps do not know the last two, and say so.
+const QUESTIONS = ['identify', 'hello', 'update', 'openApp'];
 ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type !== 'identify' && msg?.type !== 'hello') return undefined;
+  if (!QUESTIONS.includes(msg?.type)) return undefined;
   ask(msg).then(
     (reply) => sendResponse(reply ?? { ok: false, error: 'Empty reply from the native app' }),
     (err) => sendResponse({ ok: false, native: false, error: String(err?.message ?? err) })

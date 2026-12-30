@@ -24,6 +24,10 @@ nonisolated enum ExtensionMessages {
         switch message["type"] as? String {
         case "hello":
             return ["ok": true, "version": version]
+        case "update":
+            return ["ok": true, "update": await UpdateNotice().newerVersion() ?? NSNull()]
+        case "openApp":
+            return ["ok": await UpdateNotice.openApp()]
         case "identify":
             return await TrackIdentifier.handle(message)
         default:

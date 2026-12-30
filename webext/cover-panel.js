@@ -107,7 +107,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
   }
 
   function layOut({ host, root, els, revealCurrent }) {
-    const { panel, header, bar, body, actions, settings } = els;
+    const { panel, header, bar, news, body, actions, settings } = els;
     // The cover the panel is over, and since when the page has had none on show.
     let cover = null;
     let missingSince = null;
@@ -385,7 +385,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       const moves = [
         main,
         flip.animate(slide(-from, -to), timing),
-        ...[header, bar, settings].map((box) => box.animate(slide(from, to), timing)),
+        ...[header, bar, news, settings].map((box) => box.animate(slide(from, to), timing)),
         body.animate(slack
           ? { ...slide(from - slack, to), clipPath: [`inset(${slack}px 0 0)`, 'inset(0)'] }
           : slide(from, to), timing),
@@ -437,7 +437,7 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
       for (const box of [panel, shade, flip]) box.classList.toggle('open', open);
       const at = cover.getBoundingClientRect();
       const room = open ? Math.max(at.height, viewBottom() - 16 - at.top) : at.height;
-      const content = header.offsetHeight + bar.offsetHeight + body.scrollHeight + settings.scrollHeight + actions.offsetHeight;
+      const content = header.offsetHeight + bar.offsetHeight + news.offsetHeight + body.scrollHeight + settings.scrollHeight + actions.offsetHeight;
       move(Math.round(Math.max(at.height, Math.min(room, content + 1))), open, scroll, instant);
       watcher.takeRecords();
     }

@@ -121,6 +121,7 @@
       "children": [
         { "path": "ExtensionMessages.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "TrackIdentifier.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
+        { "path": "UpdateNotice.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "Shazam.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "AudioReading.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },
         { "path": "BeatTempo.swift", "target-membership": [ "Tracklister/compile-sources", "Tracklister Extension/compile-sources" ] },

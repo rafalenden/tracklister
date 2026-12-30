@@ -185,8 +185,28 @@
     else ui.unmount();
   }
 
+  // Tells of a newer app, once for each page that is loaded. The app only looks for one itself
+  // while it is open, which it may never be for someone who just uses the extension.
+  let askedForUpdate = false;
+  async function tellOfUpdate() {
+    if (askedForUpdate) return;
+    askedForUpdate = true;
+    const [version, { hiddenUpdate }] = await Promise.all([app.newerVersion(), ext.storage.local.get('hiddenUpdate')]);
+    if (!version || version === hiddenUpdate) return;
+    const onHide = () => {
+      ui.showUpdate(null);
+      store({ hiddenUpdate: version });
+    };
+    const onOpen = async () => {
+      if (await app.openApp()) ui.showUpdate(null);
+      else ui.showUpdate({ text: `Open Tracklister to install ${version}`, onHide });
+    };
+    ui.showUpdate({ text: `Tracklister ${version} is out`, onOpen, onHide });
+  }
+
   function start(track) {
     current = track;
+    tellOfUpdate().catch(() => {});
     const single = !track.live && track.duration / 1000 < CFG.autoMinDuration;
     if (track.live) {
       listen(track);

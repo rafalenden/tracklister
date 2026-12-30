@@ -7,7 +7,7 @@ Open [Actions > Release](https://github.com/rafalenden/tracklister/actions/workf
 3. writes that version into the manifest and the Xcode project, builds the app, signs it and has Apple notarise it;
 4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes and the files to download;
 5. has Mozilla sign the extension for Firefox, without listing it, and adds that file to the release;
-6. puts the files online for everyone, on GitHub Pages, where the app and Firefox look for updates once a day.
+6. puts the files online for everyone, on GitHub Pages, where the app and Firefox look for updates.
 
 If one of the first four fails, nothing is tagged or released, and the workflow can be run again. If only one of the last two fails, use **Re-run failed jobs**: it goes on where it was. Mozilla usually takes minutes, but can take a day.
 
@@ -26,7 +26,7 @@ The repository is private, so only its members can download them here. For every
 
 ## Updates
 
-The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the same address, so the files must not move.
+The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. It looks for a new version whenever it is started, and once a day while it stays open. For those who only use the extension, the panel on the page tells of a new version too, and opens the app for it (`UpdateNotice.swift`). Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the same address, so the files must not move.
 
 Sparkle only accepts files that are signed with our key, whose public half is `SUPublicEDKey` in the app's `Info.plist`. A build for the Mac App Store has to go without Sparkle.
 

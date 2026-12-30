@@ -43,6 +43,11 @@ globalThis.tracklisterApp = ({ CFG, ext, sleep }) => {
     return res?.ok ? null : res?.error || 'The native app did not answer.';
   }
 
+  // The version of a newer app, or null if this one is the newest or cannot tell.
+  const newerVersion = async () => (await askApp({ type: 'update' }))?.update ?? null;
+  // Resolves whether the app was opened. It looks for the update itself then.
+  const openApp = async () => !!(await askApp({ type: 'openApp' }))?.ok;
+
   // Asks about the slice that starts with one segment. `extra` says what to ask.
   async function identifySlice(pl, segIdx, extra) {
     try {
@@ -56,5 +61,5 @@ globalThis.tracklisterApp = ({ CFG, ext, sleep }) => {
     }
   }
 
-  return { wordsFor, nativeIdentify, appTrouble, identifySlice };
+  return { wordsFor, nativeIdentify, appTrouble, newerVersion, openApp, identifySlice };
 };

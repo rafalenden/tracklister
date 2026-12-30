@@ -30,6 +30,16 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     /* No strip behind the scrollbar. Older Safaris do not know this and draw a dark one. */
     .body, .settings { overflow-y: auto; overscroll-behavior: contain;
       scrollbar-color: color-mix(in srgb, currentColor 40%, transparent) transparent; }
+    /* One line about a newer version of the app. Its tint is weaker than that of a song that
+       plays, which may be right below it. */
+    .update { display: flex; align-items: center; gap: 8px; flex: none; padding: 7px 8px 7px 16px;
+      background: color-mix(in srgb, var(--mark-tint) 45%, transparent); }
+    .update[hidden] { display: none; }
+    .update span { flex: 1; min-width: 0; }
+    .update button { flex: none; }
+    .panel .update .hide { display: flex; padding: 5px; background: none; color: #a0a0a0; }
+    .panel .update .hide:hover { color: var(--mark-hover); }
+    .update .hide svg { width: 12px; height: 12px; fill: currentColor; display: block; }
     .msg { padding: 16px; color: #c8c8c8; }
     .msg.error { color: #ff8a80; }
     .row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; border-top: 1px solid #2c2c2c; }
@@ -161,6 +171,8 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
   const GEAR =
     'M19.14 12.94a7.4 7.4 0 000-1.88l2.03-1.58a.5.5 0 00.12-.64l-1.92-3.32a.5.5 0 00-.61-.22l-2.39.96a7 7 0 00-1.62-.94l-.36-2.54A.5.5 0 0013.9 2h-3.8a.5.5 0 00-.49.42l-.36 2.54a7 7 0 00-1.62.94l-2.39-.96a.5.5 0 00-.61.22L2.71 8.48a.5.5 0 00.12.64l2.03 1.58a7.4 7.4 0 000 1.88l-2.03 1.58a.5.5 0 00-.12.64l1.92 3.32c.13.22.39.3.61.22l2.39-.96c.5.38 1.04.7 1.62.94l.36 2.54c.04.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54a7 7 0 001.62-.94l2.39.96c.22.08.48 0 .61-.22l1.92-3.32a.5.5 0 00-.12-.64zM12 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z';
   const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
+
+  const CROSS = 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
 
   const DROPPER = 'M20.71 5.63l-2.34-2.34a1 1 0 00-1.41 0l-3.12 3.12-1.93-1.91-1.41 1.41 1.42 1.42L3 16.25V21h4.75l8.92-8.92 1.42 1.42 1.41-1.41-1.92-1.92 3.12-3.12a1 1 0 00.01-1.42zM6.92 19L5 17.08l8.06-8.06 1.92 1.92z';
 
@@ -384,15 +396,41 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     const body = el('div', 'body');
     const actions = el('div', 'actions');
     const settings = el('div', 'settings');
-    panel.append(header, bar, settings, body, actions);
+    const news = el('div', 'update');
+    panel.append(header, bar, news, settings, body, actions);
     gear.addEventListener('click', () => {
       const on = panel.classList.toggle('configuring');
       gear.classList.toggle('on', on);
       if (on) renderSettings();
     });
-    els = { panel, header, bar, dot, status, fill, body, actions, settings };
+    els = { panel, header, bar, dot, status, fill, news, body, actions, settings };
+    renderUpdate();
     layout = site.layOut({ host, root, els, revealCurrent });
     settle();
+  }
+
+  // What the line under the header says, if there is a newer app: { text, onOpen, onHide }.
+  let update = null;
+  function showUpdate(next) {
+    update = next;
+    if (host) renderUpdate();
+  }
+
+  function renderUpdate() {
+    els.news.hidden = !update;
+    if (!update) return;
+    const button = (cls, label, onClick) => {
+      const node = el('button', cls, label);
+      node.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
+      return node;
+    };
+    const hide = button('hide', null, update.onHide);
+    hide.setAttribute('aria-label', 'Hide');
+    hide.append(icon(CROSS));
+    els.news.replaceChildren(el('span', null, update.text), ...(update.onOpen ? [button('primary', 'Update…', update.onOpen)] : []), hide);
   }
 
   const settle = () => host && layout.settle();
@@ -614,5 +652,5 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior });
   }
 
-  return { settle, coverFirst, mount, unmount, setStatus, setActions, showMessage, showEntries, highlight };
+  return { settle, coverFirst, mount, unmount, setStatus, setActions, showMessage, showUpdate, showEntries, highlight };
 };

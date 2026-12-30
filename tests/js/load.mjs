@@ -38,7 +38,7 @@ const EXPORTS = {
   'covers.js': ['findCover'],
   'scan.js': ['scan'],
   'live.js': ['listen'],
-  'content.js': ['CFG', 'ui', 'site', 'fmtTime', 'clockTime', 'seekTo', 'showPlaying', 'onPage', 'setCurrent: (track) => (current = track)'],
+  'content.js': ['CFG', 'ui', 'site', 'fmtTime', 'clockTime', 'seekTo', 'showPlaying', 'onPage', 'tellOfUpdate', 'setCurrent: (track) => (current = track)'],
 };
 const SITES = { 'soundcloud.com': 'soundcloud.js', 'www.youtube.com': 'youtube.js', 'www.mixcloud.com': 'mixcloud.js' };
 

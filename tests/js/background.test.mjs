@@ -61,6 +61,12 @@ function setup(app, { os = 'mac', scheme = 'chrome-extension' } = {}) {
 }
 
 describe('background.js in other browsers', () => {
+  test('passes on the questions that the app knows, and no others', async () => {
+    const b = setup(({ reply }) => (msg) => reply({ id: msg.id, ok: true, type: msg.type }));
+    for (const type of ['identify', 'hello', 'update', 'openApp']) assert.deepEqual(await b.ask({ type }), { ok: true, type });
+    assert.deepEqual(b.events.onMessage.listeners.map((listen) => listen({ type: 'other' }, null, () => {})), [undefined]);
+  });
+
   test('replies in any order reach the request they are for', async () => {
     const held = [];
     const b = setup(({ reply }) => (msg) => held.push(() => reply({ id: msg.id, ok: true, for: msg.n })));

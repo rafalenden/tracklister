@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { fakeStorage, loadContent } from './load.mjs';
+import { fakeStorage, loadContent, readWebext } from './load.mjs';
 
 function node({ name = 'div', width = 336, height = width, flow = 'column', children = [] } = {}) {
   const self = { localName: name, flow, children, getBoundingClientRect: () => ({ width, height }) };
@@ -137,4 +137,18 @@ describe('a single song on SoundCloud', () => {
     coverFirst(false);
     assert.deepEqual(shown(), cover);
   });
+});
+
+// The panel is pushed up while it opens, and everything in it down by as much. What is left out
+// flies away.
+test('every part of the panel stays in place while it opens', () => {
+  const [, parts] = readWebext('panel.js').match(/panel\.append\(([^)]+)\);/);
+  const cover = readWebext('cover-panel.js');
+  const [, moved] = cover.match(/\.\.\.\[([^\]]+)\]\.map\(\(box\) => box\.animate\(slide\(from, to\)/);
+  const [, counted] = cover.match(/const content = ([^;]+);/);
+  for (const part of parts.split(', ')) {
+    assert.ok(counted.includes(`${part}.`), `${part} counts for the height`);
+    // The songs move in a way of their own, and the buttons stay at the bottom edge.
+    if (!['body', 'actions'].includes(part)) assert.ok(moved.split(', ').includes(part), `${part} stays in place`);
+  }
 });
