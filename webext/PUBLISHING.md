@@ -14,6 +14,8 @@ Safari gets the extension with the app. The other browsers use the same files wi
 
 After a change, run `npm run extensions` again, reload the extension, and then the pages that are open.
 
+The extension is only for people we give it to: it is listed in no store.
+
 ## Before the first release
 
 - The app has to be available outside the Mac App Store, signed with a Developer ID and notarised, as the App Store version goes without browser support. **Check first that ShazamKit still answers in that build.** So far it was only seen with a development build.
@@ -22,10 +24,12 @@ After a change, run `npm run extensions` again, reload the extension, and then t
 
 ## Chrome Web Store
 
+Reviewed like any other, as the rules are the same for private items.
+
 1. Upload the zip as a new item, without publishing it.
 2. The store now shows an id and, under **Package > View public key**, a key. Put the key in `CHROME_KEY` in `scripts/extensions.mjs`, and the id in `chromeExtension` in `Browsers.swift`. A test checks that they belong together.
 3. Release the app with that id. Until people have it, the extension from the store cannot reach their app.
-4. Fill in the listing and submit it.
+4. Fill in the listing, set **Visibility** to **Private** with the e-mail addresses of the people who get it, and submit it. That list is the same for all items of the account.
 
 Once it is there, the app can also add it to Chrome by itself, so that people only have to confirm it there. For that it writes `{ "external_update_url": "https://clients2.google.com/service/update2/crx" }` to `~/Library/Application Support/Google/Chrome/External Extensions/<id>.json`, which then has to be in the entitlements. Google [describes this](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions). It is not built yet, and does not work with a `.crx` file of our own: Chrome on the Mac keeps those turned off.
 
@@ -45,8 +49,7 @@ It also needs a screenshot of 1280 × 800 and the address of the privacy policy.
 
 ## Firefox
 
-1. Upload the zip at addons.mozilla.org, listed or for your own site. The id stays `tracklister@enden.com`. The scripts are as we wrote them, so no separate source code is needed.
-2. Give the reviewers the same test instructions.
+The Release workflow has Mozilla sign it for our own distribution, see `scripts/firefox.mjs`. The file is in the GitHub release and is not listed anywhere, but Mozilla may review it at any time. The id stays `tracklister@enden.com`, and the scripts are as we wrote them, so no separate source code is needed. Firefox does not look for new versions of it, as those would have to be at a public address.
 
 The manifest already declares what leaves the browser (`websiteContent`), as Mozilla counts what an app is given. It needs Firefox 140, the first version that asks the user about that.
 

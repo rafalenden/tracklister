@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write
+    outputs:
+      next: ${{ steps.release.outputs.next }}
     env:
       NOTARY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       NOTARY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -75,3 +77,39 @@ jobs:
           name: Tracklister ${{ steps.release.outputs.next }} (rehearsal)
           path: build/release/*.zip
           retention-days: 7
+
+  # On its own, as it needs no Mac and can take a while. If only this failed, the release is
+  # fine: use "Re-run failed jobs".
+  firefox:
+    name: Sign for Firefox
+    needs: release
+    if: needs.release.outputs.next
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+      FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+
+    steps:
+      - if: env.FIREFOX_JWT_ISSUER == ''
+        run: echo "::notice::Without the FIREFOX_JWT_ISSUER secret there is no file for Firefox. See RELEASING.md."
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.dry_run && 'main' || format('v{0}', needs.release.outputs.next) }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - name: Check the key
+        if: inputs.dry_run && env.FIREFOX_JWT_ISSUER != ''
+        run: node scripts/firefox.mjs --check
+      - name: Sign it and add it to the release
+        if: ${{ !inputs.dry_run && env.FIREFOX_JWT_ISSUER != '' }}
+        run: |
+          npm run extensions
+          node scripts/firefox.mjs
+          gh release upload "v$NEXT" build/release/*.xpi --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ needs.release.outputs.next }}
