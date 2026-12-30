@@ -26,7 +26,6 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
   // bottom of them where the set is slowest, and goes up to here.
   const HIGHEST = 0.42;
   const WIDTH = 5; // of the line in pixels
-  const BALL = 12; // pixels, of the ball on the line where the set is played, on a waveform that is drawn here
   // The line is drawn from left to right, a whole set in this many ms, and slows down over this
   // many where it ends. While a set is scanned, it goes on like that with every answer. Where those
   // come slowly it takes as long as from one to the next, up to the last number, so that it does not
@@ -87,7 +86,6 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     .played path:not(.tube) { stroke: var(--site); }
     .ahead path:not(.tube) { stroke: color-mix(in srgb, var(--site), #fff 50%); }
     i { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--core); box-shadow: 0 0 0 2px var(--tube), 0 0 10px 3px var(--light); }
-    i.ball { width: ${BALL}px; height: ${BALL}px; margin: ${-BALL / 2}px 0 0 ${-BALL / 2}px; }
     div:not(.pointing) > .here { display: none; }
   `;
 
@@ -103,7 +101,6 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
   let xOf, yOf, hiddenAt;
   let bar = null; // of the player, where the waveform is drawn here, as the site gave it
   let wide, high; // pixels
-  let playedTo = 0; // pixels
   // How far into the set the line is seen, the BPM at the top and how many there are from there
   // to the bottom: as it is now, and as it will be.
   let now = null;
@@ -175,7 +172,6 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     parts.mask.style.transform = whole ? '' : `translateX(-${hidden}px)`;
     parts.behind.style.transform = whole ? '' : `translateX(${hidden}px)`;
     if (pointer) point(pointer);
-    else if (bar) placeBall();
   }
 
   // Shows how far the set was played, whenever that changes.
@@ -193,23 +189,6 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     const only = (part, from, to) => (part.style.clipPath = `inset(0 ${(wide - to).toFixed(1)}px 0 ${from.toFixed(1)}px)`);
     only(parts.played, 0, played);
     only(parts.ahead, Math.min(played, pointed), Math.max(played, pointed));
-    playedTo = played;
-    placeBall();
-  }
-
-  // The ball is on the line where the set is played. Where there is none it goes straight on to the
-  // next part of it, or stays as high as the last one, and is at the bottom before there is any.
-  function placeBall() {
-    const time = (playedTo / wide) * duration;
-    put(parts.ball, xOf(time), now ? yOf(tempoAt(time)) : high - WIDTH / 2);
-    parts.ball.style.setProperty('--here', rainbowAt(time / duration));
-  }
-
-  function tempoAt(time) {
-    const next = course.findIndex((x) => x.time > time);
-    if (next < 1) return course.at(next).bpm; // before the first one, or after the last
-    const [a, b] = [course[next - 1], course[next]];
-    return a.bpm + ((b.bpm - a.bpm) * (time - a.time)) / (b.time - a.time);
   }
 
   // One frame of the way from how the line is now to how it will be. No frames come while the
@@ -308,10 +287,9 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     );
     parts.mask.append(parts.behind);
     parts.box = el('div');
-    parts.ball = el('i', 'ball');
     parts.dot = el('i', 'here');
     parts.says = el('span', 'here');
-    parts.box.append(shape('svg', { class: 'bars' }, between, bar), parts.played, parts.ahead, parts.mask, parts.ball, parts.dot, parts.says);
+    parts.box.append(shape('svg', { class: 'bars' }, between, bar), parts.played, parts.ahead, parts.mask, parts.dot, parts.says);
     host.attachShadow({ mode: 'closed' }).append(el('style', null, STYLE), parts.box);
   }
 
@@ -343,7 +321,6 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     }
     bar = found;
     host.style.cssText = bar ? `top: auto; height: ${bar.height}px;` : '';
-    parts.ball.hidden = !bar;
     const { width, height } = bar ? { width: box.getBoundingClientRect().width, height: bar.height } : box.getBoundingClientRect();
     if (size !== `${width} ${height} ${end}`) {
       size = `${width} ${height} ${end}`;
