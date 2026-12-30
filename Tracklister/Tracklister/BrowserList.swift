@@ -35,12 +35,19 @@ struct ListedBrowser: Identifiable {
         return found.compactMap(\.self)
     }
 
+    /// Safari now and then says that it does not know the extension although it does, so it is
+    /// asked a few times before that counts.
     static func statusInSafari() async -> ExtensionStatus {
-        await withCheckedContinuation { continuation in
-            SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { state, _ in
-                continuation.resume(returning: state.map { $0.isEnabled ? .on : .off } ?? .unknown)
+        for attempt in 1...5 {
+            let isOn: Bool? = await withCheckedContinuation { continuation in
+                SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { state, _ in
+                    continuation.resume(returning: state?.isEnabled)
+                }
             }
+            if let isOn { return isOn ? .on : .off }
+            if attempt < 5 { try? await Task.sleep(for: .milliseconds(300)) }
         }
+        return .unknown
     }
 
     /// The extension for it, inside the app, which the user has to give the browser by hand: see
@@ -98,8 +105,11 @@ struct BrowserList: View {
         .frame(width: 370)
         .task {
             // Something may be switched on, or a browser opened, while the list is shown.
+            var safari = ExtensionStatus.unknown
             while !Task.isCancelled {
-                browsers = ListedBrowser.installed(safari: await ListedBrowser.statusInSafari())
+                let answer = await ListedBrowser.statusInSafari()
+                if answer != .unknown { safari = answer }
+                browsers = ListedBrowser.installed(safari: safari)
                 try? await Task.sleep(for: .seconds(2))
             }
         }
