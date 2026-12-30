@@ -45,7 +45,7 @@ function setup({ still = false, timeLabel, range, color = () => '#ff5500' } = {}
   const chart = shared.tracklisterTempoChart({ el, prefs, timeLabel, range, color, waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width, bar: page.bar } });
   const host = () => page.box.children[0];
   const inside = () => host().shadow.children[1];
-  const part = (name) => inside().children[['bars', 'played', 'ahead', 'mask', 'dot', 'says'].indexOf(name)];
+  const part = (name) => inside().children[['bars', 'played', 'ahead', 'mask', 'ball', 'dot', 'says'].indexOf(name)];
   // Lets the browser draw for that many ms, at 50 frames a second.
   const wait = (ms) => {
     for (const end = clock + ms; clock < end; clock += 20) for (const fn of waiting.splice(0)) fn(clock);
@@ -84,6 +84,8 @@ function setup({ still = false, timeLabel, range, color = () => '#ff5500' } = {}
       return to > left ? [left, to] : null;
     },
     dotAt: () => ['left', 'top'].map((side) => parseFloat(part('dot').style[side])),
+    // Where the ball is that shows how far the set was played, or null when there is none.
+    ballAt: () => (part('ball').hidden ? null : ['left', 'top'].map((side) => parseFloat(part('ball').style[side]))),
     says: () => (inside().classList.contains('pointing') ? part('says').textContent : null),
   };
 }
@@ -106,6 +108,11 @@ describe('the tempo chart', () => {
     assert.ok(c.host() && c.page.box.listeners.pointermove);
     c.show([]);
     assert.equal(c.host(), undefined);
+  });
+  test('has no ball on the waveform of a site, which shows itself how far it was played', () => {
+    const c = setup();
+    c.show(course([0, 120], [30, 120]), 1000);
+    assert.equal(c.ballAt(), null);
   });
   test('can be switched off and on again', () => {
     const c = setup();
@@ -475,6 +482,35 @@ describe('the tempo chart', () => {
       assert.equal(c.unplayed(), 179.5);
       c.play(301);
       assert.equal(c.unplayed(), 0);
+    });
+    test('has a ball on the line where the set is played, also while nothing points at it', () => {
+      const c = start();
+      c.show(course(...points), 1000, undefined, loud(() => 300));
+      assert.deepEqual(c.ballAt(), [2.5, 40.5]);
+      c.play(75);
+      assert.deepEqual(c.ballAt(), [75, 40.5]);
+      c.play(146.25); // half way up to the faster part
+      assert.deepEqual(c.ballAt(), [146.3, 29.3]);
+      c.play(225);
+      assert.deepEqual(c.ballAt(), [225, 18.1]);
+      c.page.box.listeners.pointermove({ clientX: 100 + 30 });
+      assert.deepEqual([c.ballAt(), c.dotAt()], [[225, 18.1], [30, 40.5]], 'stays there when another place is pointed at');
+      c.page.box.listeners.pointerleave();
+      c.play(301);
+      assert.deepEqual(c.ballAt(), [297.5, 18.1]);
+    });
+    test('has the ball also where there is no line', () => {
+      const c = start();
+      c.begin([], 1000, 0, loud(() => null));
+      c.play(150);
+      assert.deepEqual(c.ballAt(), [150, 40.5], 'at the bottom before any tempo is known');
+      c.show(course(...points), 1000, 610, loud(() => 300));
+      c.play(240);
+      assert.deepEqual(c.ballAt(), [240, 18.1], 'as high as the end of the line while that is on its way');
+      // Without a beat from 300 to 700.
+      c.show(course(...points.filter(([time]) => time <= 300 || time >= 700)), 1000, undefined, loud(() => 300));
+      c.play(150);
+      assert.deepEqual(c.ballAt(), [150, 29.3]);
     });
     test('is light from there to the pointer, forward or back, and only while there is one', () => {
       const c = start();
