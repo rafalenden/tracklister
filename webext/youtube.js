@@ -226,7 +226,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) =
   }
   const tempo = globalThis.tracklisterTempoChart({
     el, prefs, waveform,
-    color: '#ff0033',
+    color: () => '#ff0033',
     timeLabel: {
       style: `padding: 8px 16px; border-radius: 18px; background: rgba(0,0,0,.3); color: #eee; text-shadow: 0 0 2px #000;
         font: 500 12.98px/15px "YouTube Noto", Roboto, Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased;`,

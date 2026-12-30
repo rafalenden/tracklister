@@ -169,7 +169,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       return node;
     };
     const show = () => {
-      const color = /^#/.test(prefs.tempoColor) ? prefs.tempoColor : site.tempo.color;
+      const color = /^#/.test(prefs.tempoColor) ? prefs.tempoColor : site.tempo.color();
       const listed = Object.values(COLORS).indexOf(prefs.tempoColor);
       radios.forEach((radio, i) => (radio.checked = i === listed));
       const [red, green, blue] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -180,7 +180,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       site.tempo.settle();
     };
     const radios = Object.entries(COLORS).map(([name, color]) => {
-      const radio = input('radio', name, color === 'rainbow' ? site.tempo.rainbow : color ?? site.tempo.color);
+      const radio = input('radio', name, color === 'rainbow' ? site.tempo.rainbow : color ?? site.tempo.color());
       radio.name = 'tempo-color';
       radio.addEventListener('change', () => {
         prefs.tempoColor = color;

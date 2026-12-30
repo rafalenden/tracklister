@@ -347,6 +347,15 @@ describe('a Mixcloud page', () => {
     assert.equal(await coverOf(img(180), img(20)), null);
   });
 
+  test('gives the BPM line the accent color of the theme that is on', async () => {
+    let value;
+    const getComputedStyle = () => ({ getPropertyValue: (name) => (name === '--color-core-primary' ? value : '') });
+    const { accent } = await onMixcloud({ getComputedStyle });
+    for (const [given, color] of [['#5000ff', '#5000ff'], [' #c0c3f7', '#c0c3f7'], ['', '#c0c3f7'], ['rgb(80 0 255)', '#c0c3f7']]) {
+      value = given;
+      assert.equal(accent(), color);
+    }
+  });
   test('has a stand-in cover in the sidebar, or above the rest when a narrow window has that below', async () => {
     const at = (top) => ({ getBoundingClientRect: () => ({ top }) });
     const place = async (sidebar) => (await onMixcloud({ document: { querySelector: () => sidebar, querySelectorAll: () => [] } })).placeOnPage();

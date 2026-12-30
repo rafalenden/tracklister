@@ -30,7 +30,7 @@ const EXPORTS = {
   'soundcloud-panel.js': ['pageCover', 'standInPlace', 'waveform'],
   'cover-panel.js': ['turnPage'],
   'youtube.js': ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer', 'waveform'],
-  'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage', 'waveform'],
+  'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage', 'waveform', 'accent'],
   'tracklist.js': ['planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor'],
   'settings.js': ['prefs', 'loadPrefs', 'savePrefs', 'SERVICE_IDS'],
   'links.js': ['songLink', 'serviceLinks', 'toText'],

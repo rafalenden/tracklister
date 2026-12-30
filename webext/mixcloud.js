@@ -85,6 +85,13 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs }) 
     return box ? { box, end: box.getBoundingClientRect().width + 1 } : null;
   }
 
+  // That of the button and the progress bar in the player: violet in the light theme, lilac in the
+  // dark one. The page can go from one to the other at any time.
+  function accent() {
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--color-core-primary').trim();
+    return /^#[0-9a-f]{6}$/i.test(color) ? color : '#c0c3f7';
+  }
+
   const { STYLE, layOut } = globalThis.tracklisterCoverPanel({
     el, icon, NOTE, prefs, savePrefs,
     round: 8,
@@ -118,7 +125,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs }) 
     position,
     tempo: globalThis.tracklisterTempoChart({
       el, prefs, waveform,
-      color: '#c0c3f7',
+      color: accent,
       range: [0.5, 0.84], // below the tops of nearly all bars
       timeLabel: {
         style: 'padding: 2px 4px; border-radius: 4px; background: #121212; font: 500 11px/1.4 Menlo, Monaco, Consolas, "Courier New", monospace; -webkit-font-smoothing: antialiased;',

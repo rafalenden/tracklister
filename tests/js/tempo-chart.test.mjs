@@ -29,7 +29,7 @@ function node(cls = '', width = 0, height = 0) {
 }
 
 // `still` is for users who want no motion.
-function setup({ still = false, timeLabel, range } = {}) {
+function setup({ still = false, timeLabel, range, color = () => '#ff5500' } = {}) {
   const made = [];
   let waiting = [];
   let clock = 5000;
@@ -42,7 +42,7 @@ function setup({ still = false, timeLabel, range } = {}) {
   });
   const el = (_tag, cls, text) => Object.assign(node(cls ?? ''), { textContent: text ?? '' });
   const prefs = { tempoLine: true, tempoColor: null };
-  const chart = shared.tracklisterTempoChart({ el, prefs, timeLabel, range, color: '#ff5500', waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width, bar: page.bar } });
+  const chart = shared.tracklisterTempoChart({ el, prefs, timeLabel, range, color, waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width, bar: page.bar } });
   const host = () => page.box.children[0];
   const inside = () => host().shadow.children[1];
   const part = (name) => inside().children[['bars', 'played', 'ahead', 'mask', 'dot', 'says'].indexOf(name)];
@@ -130,6 +130,19 @@ describe('the tempo chart', () => {
     c.prefs.tempoColor = null;
     c.settle();
     assert.equal(c.color(), '#ff5500');
+  });
+  test('follows the site when that changes its color', () => {
+    let site = '#5000ff';
+    const c = setup({ color: () => site });
+    c.show(course([0, 120], [30, 120]), 1000);
+    assert.equal(c.color(), '#5000ff');
+    site = '#c0c3f7';
+    c.settle();
+    assert.equal(c.color(), '#c0c3f7');
+    c.prefs.tempoColor = '#39ff14';
+    site = '#5000ff';
+    c.settle();
+    assert.equal(c.color(), '#39ff14', 'the color that the user picked stays');
   });
   test('black is drawn as a black line in white light, all others as light of their color', () => {
     const c = setup();

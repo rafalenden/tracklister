@@ -6,8 +6,8 @@
 //                      that its last bar ends, and where it is to be drawn: { height, played },
 //                      how high from the bottom of the box, and a function that gives how many
 //                      pixels of it were played
-//   color              of the site as #rrggbb. The line has it until the user picks another, or
-//                      'rainbow'.
+//   color()            that of the site as #rrggbb, which can change with its theme. The line has it
+//                      until the user picks another, or 'rainbow'.
 //   range              where the line runs, from the fastest to the slowest part of a set, as parts of
 //                      the height of the waveform: [top, bottom]. Without it that is the upper half,
 //                      as the comments on SoundCloud are in the lower one.
@@ -83,8 +83,8 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     svg.bars { filter: none; }
     .bars path:not(.tube) { stroke: #d9d9d9; stroke-width: ${BAR}; stroke-linecap: butt; }
     .bars path.between { stroke: rgba(0,0,0,.45); stroke-width: ${PITCH + 1}; }
-    .played path:not(.tube) { stroke: ${color}; }
-    .ahead path:not(.tube) { stroke: color-mix(in srgb, ${color}, #fff 50%); }
+    .played path:not(.tube) { stroke: var(--site); }
+    .ahead path:not(.tube) { stroke: color-mix(in srgb, var(--site), #fff 50%); }
     i { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--core); box-shadow: 0 0 0 2px var(--tube), 0 0 10px 3px var(--light); }
     div:not(.pointing) > .here { display: none; }
   `;
@@ -250,10 +250,13 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     return `color-mix(in srgb, ${RAINBOW[i + 1]} ${((at - i) * 100).toFixed(1)}%, ${RAINBOW[i]})`;
   }
 
-  function paint(color) {
-    parts.box.style.setProperty('--color', color);
-    const rainbow = color === 'rainbow';
-    const brightest = Math.max(...[1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)));
+  function paint() {
+    const site = color();
+    const picked = prefs.tempoColor ?? site;
+    parts.box.style.setProperty('--site', site);
+    parts.box.style.setProperty('--color', picked);
+    const rainbow = picked === 'rainbow';
+    const brightest = Math.max(...[1, 3, 5].map((i) => parseInt(picked.slice(i, i + 2), 16)));
     parts.box.classList.toggle('black', !rainbow && brightest < 64);
     parts.box.classList.toggle('rainbow', rainbow);
   }
@@ -301,7 +304,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     }
     if (!host) make();
     host.setAttribute('aria-label', label);
-    paint(prefs.tempoColor ?? color);
+    paint();
     if (host.parentNode !== box) {
       hover?.abort();
       pointer = null;
