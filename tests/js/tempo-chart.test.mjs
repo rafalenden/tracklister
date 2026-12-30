@@ -373,6 +373,13 @@ describe('the tempo chart', () => {
     listeners.pointerleave();
     assert.equal(c.says(), null);
   });
+  test('has its dot on the line right at the pointer, also between two places where the tempo was measured', () => {
+    const c = setup();
+    c.show(course([0, 130], [100, 130], [200, 140], [300, 140], [900, 140], [1000, 140]), 1000);
+    const at = (x) => (c.page.box.listeners.pointermove({ clientX: 100 + x }), c.dotAt());
+    assert.deepEqual([at(40), at(125), at(150), at(260)], [[40, 50], [125, 41.5], [150, 33], [260, 16]]);
+    assert.deepEqual([at(320), at(880)], [[300, 16], [900, 16]], 'but not beside the line, where there is no beat');
+  });
   test('says the tempo right at the line everywhere on a waveform', () => {
     const c = setup();
     c.show(course([0, 130], [30, 130], [970, 130], [1000, 130]), 1000);
@@ -388,7 +395,7 @@ describe('the tempo chart', () => {
     const bottoms = [210, 230, 250, 290].map((clientY) => {
       c.page.box.listeners.pointermove({ clientX: 100 + 520, clientY });
       const [x, y] = c.saysAt();
-      assert.deepEqual([x, c.dotAt()[0]], [520, 500], 'the dot is where the tempo was measured');
+      assert.deepEqual([x, c.dotAt()[0]], [520, 520]);
       const bottom = 200 + y - 7;
       assert.ok(bottom <= clientY - 24 - 2, 'it does not touch the time');
       return bottom;
@@ -541,7 +548,7 @@ describe('the tempo chart', () => {
     test('says the tempo right over the bars, in line with the pointer and within the width of the player', () => {
       const c = start();
       c.show(course(...points), 1000, undefined, loud(() => 300));
-      for (const [x, dot, says] of [[1, 2.5, 44], [151, 150, 151], [299, 297.5, 256]]) {
+      for (const [x, dot, says] of [[1, 2.5, 44], [151, 151, 151], [299, 297.5, 256]]) {
         c.page.box.listeners.pointermove({ clientX: 100 + x });
         assert.deepEqual([c.dotAt()[0], ...c.saysAt()], [dot, says, 7]);
       }

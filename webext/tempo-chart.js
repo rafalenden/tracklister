@@ -249,12 +249,14 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     const { left, top, width } = host.getBoundingClientRect();
     const time = ((e.clientX - left) / width) * duration;
     const near = course.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a));
-    const drawn = near.time <= now.end && (Math.abs(near.time - time) <= 30 ||
-      course.some((x, i) => x.time <= time && course[i + 1]?.time >= time && course[i + 1].time - x.time <= GAP));
+    const across = course.some((x, i) => x.time <= time && course[i + 1]?.time >= time && course[i + 1].time - x.time <= GAP);
+    const drawn = near.time <= now.end && (across || Math.abs(near.time - time) <= 30);
     parts.box.classList.toggle('pointing', drawn);
     if (!drawn) return;
     parts.says.textContent = `${write(near.bpm)} BPM`;
-    const [x, y] = [xOf(near.time), yOf(near.bpm)];
+    // On the line right at the pointer, and at the end of the line when that is just beside it.
+    const there = across ? Math.min(time, now.end) : near.time;
+    const [x, y] = [xOf(there), yOf(tempoAt(there))];
     put(parts.dot, x, y);
     const at = e.clientX - left;
     const beside = timeLabel?.place?.();
@@ -262,7 +264,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     else if (bar) put(parts.says, Math.min(width - ASIDE, Math.max(ASIDE, at)), AWAY);
     else if (timeLabel?.above) put(parts.says, at, Math.min(y, e.clientY - top - timeLabel.above - APART + AWAY));
     else put(parts.says, x, y);
-    parts.dot.style.setProperty('--here', rainbowAt(near.time / duration));
+    parts.dot.style.setProperty('--here', rainbowAt(there / duration));
   }
 
   function rainbowAt(part) {
