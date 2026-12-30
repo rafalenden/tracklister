@@ -15,7 +15,7 @@ export function fakeStorage(initial = {}) {
   const data = structuredClone(initial);
   return {
     data,
-    get: async (key) => (key in data ? { [key]: structuredClone(data[key]) } : {}),
+    get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((key) => key in data).map((key) => [key, data[key]]))),
     set: async (items) => void Object.assign(data, structuredClone(items)),
     remove: async (key) => void delete data[key],
   };
@@ -32,7 +32,7 @@ const EXPORTS = {
   'youtube.js': ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer', 'waveform'],
   'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage', 'waveform'],
   'tracklist.js': ['planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor'],
-  'settings.js': ['prefs', 'loadPrefs', 'SERVICE_IDS'],
+  'settings.js': ['prefs', 'loadPrefs', 'savePrefs', 'SERVICE_IDS'],
   'links.js': ['songLink', 'serviceLinks', 'toText'],
   'covers.js': ['findCover'],
   'scan.js': ['scan'],

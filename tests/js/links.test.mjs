@@ -92,6 +92,44 @@ describe('preferences', () => {
     for (const color of ['#39ff14', 'rainbow']) assert.equal(await colorWith(color), color);
     for (const other of [undefined, null, 'red', 'Rainbow', '#fff', '#39ff14; }']) assert.equal(await colorWith(other), null);
   });
+  describe('the color of the BPM line', () => {
+    const SOUNDCLOUD = 'https://soundcloud.com/';
+    const YOUTUBE = 'https://www.youtube.com/';
+    const MIXCLOUD = 'https://www.mixcloud.com/';
+    const open = (storage, address) => loadContent({ storage, location: new URL(address), window: { addEventListener() {} } });
+    const colorsIn = (storage) => Promise.all([SOUNDCLOUD, YOUTUBE, MIXCLOUD].map(async (address) => (await open(storage, address)).prefs.tempoColor));
+    const pick = (page, color) => {
+      page.prefs.tempoColor = color;
+      return page.savePrefs();
+    };
+
+    test('is picked for one site, also while pages of the others are open', async () => {
+      const storage = fakeStorage();
+      const [soundcloud, youtube] = [await open(storage, SOUNDCLOUD), await open(storage, YOUTUBE)];
+      await pick(soundcloud, '#39ff14');
+      assert.deepEqual(await colorsIn(storage), ['#39ff14', null, null]);
+      await pick(youtube, 'rainbow');
+      assert.deepEqual(await colorsIn(storage), ['#39ff14', 'rainbow', null]);
+      await pick(soundcloud, null);
+      assert.deepEqual(await colorsIn(storage), [null, 'rainbow', null]);
+    });
+    test('stays what it was on all sites until another is picked there', async () => {
+      const storage = fakeStorage({ prefs: { services: [], tempoColor: '#39ff14' } });
+      const [soundcloud, youtube] = [await open(storage, SOUNDCLOUD), await open(storage, YOUTUBE)];
+      await pick(soundcloud, null);
+      assert.deepEqual(await colorsIn(storage), [null, '#39ff14', '#39ff14']);
+      await pick(youtube, '#ffe600');
+      assert.deepEqual(await colorsIn(storage), [null, '#ffe600', '#39ff14']);
+    });
+    test('is the only setting that a site has of its own', async () => {
+      const storage = fakeStorage();
+      const soundcloud = await open(storage, SOUNDCLOUD);
+      Object.assign(soundcloud.prefs, { tempoLine: false, skipUncertain: true });
+      await soundcloud.savePrefs();
+      const { prefs } = await open(storage, YOUTUBE);
+      assert.deepEqual([prefs.tempoLine, prefs.skipUncertain], [false, true]);
+    });
+  });
   test('defaults stay when storage fails', async () => {
     const storage = { ...fakeStorage(), get: () => Promise.reject(new Error('no storage')) };
     const { prefs } = await loadContent({ storage });
