@@ -7,7 +7,7 @@ globalThis.tracklisterSettings = ({ ext, ICONS }) => {
   // Offered in the settings, but switched off until the user wants them.
   const OFF_BY_DEFAULT = new Set(['Deezer', 'Discogs', 'Songlink']);
   const byDefault = (id) => ({ id, on: !OFF_BY_DEFAULT.has(id) });
-  const prefs = { services: SERVICE_IDS.map(byDefault), flipped: false, skipUncertain: false, tempoLine: true, tempoColor: null };
+  const prefs = { services: SERVICE_IDS.map(byDefault), flipped: false, skipUncertain: false, tempoLine: true, tempoColor: null, bands: true };
 
   async function loadPrefs() {
     try {
@@ -21,6 +21,7 @@ globalThis.tracklisterSettings = ({ ext, ICONS }) => {
       prefs.flipped = !!saved.flipped;
       prefs.skipUncertain = !!saved.skipUncertain;
       prefs.tempoLine = saved.tempoLine !== false;
+      prefs.bands = saved.bands !== false;
       if (saved.tempoColor === 'rainbow' || /^#[0-9a-f]{6}$/i.test(saved.tempoColor)) prefs.tempoColor = saved.tempoColor;
     } catch {
       // Keep the defaults.

@@ -81,7 +81,8 @@ nonisolated enum TrackIdentifier {
             // Of all the audio that came along, also what is before and after the window.
             if let seconds = number(message["levels"], in: 0.5...10) {
                 let samples = try? await decode(audio, fileExtension: ext, skip: 0, duration: 60)
-                reply["levels"] = levels(of: samples ?? [], every: seconds)
+                let bands = message["bands"] as? Bool == true
+                reply["levels"] = bands ? Self.bands(of: samples ?? [], every: seconds) : levels(of: samples ?? [], every: seconds)
             }
             return reply
         } catch let error as ScanError {
@@ -111,6 +112,19 @@ nonisolated enum TrackIdentifier {
                 return Int((level * 1000).rounded())
             }
         }
+    }
+
+    /// The same for the lows, the mids and the highs on their own, as DJs know them from their mixers.
+    static func bands(of samples: [Float], every seconds: Double) -> [[Int]] {
+        func filter(_ samples: [Float], _ cutoff: Double, highPass: Bool) -> [Float] {
+            TempoSearch.filter(samples, cutoff: cutoff, highPass: highPass, sampleRate: AudioReading.sampleRate)
+        }
+        let rest = filter(samples, 200, highPass: true)
+        let (low, mid, high) = (
+            levels(of: filter(samples, 200, highPass: false), every: seconds),
+            levels(of: filter(rest, 2500, highPass: false), every: seconds),
+            levels(of: filter(rest, 2500, highPass: true), every: seconds))
+        return low.indices.map { [low[$0], mid[$0], high[$0]] }
     }
 
     /// Largest slice that is accepted in a message: far more than a minute of audio.

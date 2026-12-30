@@ -65,7 +65,18 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     const track = hydration.find((h) => h.hydratable === 'sound')?.data;
     if (!track || track.kind !== 'track') return null;
     clientId = clientIdFromPage(hydration);
+    if (track.duration / 1000 >= CFG.autoMinDuration) track.outline = await loadOutline(track);
     return track;
+  }
+
+  // The heights of the waveform on the page, from the start of the track to its end.
+  async function loadOutline(track) {
+    try {
+      const { samples } = await (await fetch(track.waveform_url, { signal: AbortSignal.timeout(3000) })).json();
+      return samples.length ? samples : null;
+    } catch {
+      return null; // the waveform on the page then stays as it is
+    }
   }
 
   // ----------------------------------------------------------------- the audio

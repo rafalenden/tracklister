@@ -514,16 +514,24 @@ describe('the tempo chart', () => {
 
 describe('the waveform on SoundCloud', async () => {
   const box = node('', 784, 100);
-  const slider = (max, parentElement = box, bar = null) => ({ getAttribute: () => String(max), parentElement, querySelector: () => bar });
+  const comments = {};
+  const slider = (max, parentElement = box, bar = null) => ({ getAttribute: () => String(max), parentElement, querySelector: () => bar, nextSibling: comments });
+  const signedIn = { box, layer: box, before: comments, base: 0.5, hidden: ':has(> tracklister-bands) > [role="slider"] > *' };
   const find = async ({ classic = null, sliders = [], seconds = 3647 }) => {
     const document = { cookie: '', querySelector: (x) => (x.includes('waveformWrapper') ? classic : null), querySelectorAll: () => sliders };
     return (await loadContent({ document })).waveform(seconds);
   };
-  test('signed out: the one with a name', async () => assert.deepEqual(await find({ classic: box }), { box, end: 784 }));
+  test('signed out: the one with a name, with the comments in a canvas of their own', async () => {
+    const scene = { querySelector: (x) => (x === '.waveformCommentsNode' ? comments : null) };
+    const classic = Object.assign(node('', 784, 100), { querySelector: (x) => (x === '.waveform__scene' ? scene : null) });
+    const found = await find({ classic });
+    assert.deepEqual([found.box, found.end, found.base, found.hidden], [classic, 784, 0.7, ':has(> tracklister-bands) > canvas:first-child']);
+    assert.ok(found.layer === scene && found.before === comments);
+  });
   test('signed in: around the slider that is as long as the track', async () => {
     const bar = { getBoundingClientRect: () => ({ right: 100 + 782 }) };
-    assert.deepEqual(await find({ sliders: [slider(1, node('', 40, 10)), slider(200000, node('', 700, 80)), slider(3647120, box, bar)] }), { box, end: 782 });
-    assert.deepEqual(await find({ sliders: [slider(3647120)] }), { box, end: 784 });
+    assert.deepEqual(await find({ sliders: [slider(1, node('', 40, 10)), slider(200000, node('', 700, 80)), slider(3647120, box, bar)] }), { ...signedIn, end: 782 });
+    assert.deepEqual(await find({ sliders: [slider(3647120)] }), { ...signedIn, end: 784 });
     assert.equal(await find({ sliders: [slider(1), slider(200000)] }), null);
   });
 });

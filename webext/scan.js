@@ -52,7 +52,8 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
       // ahead of its end. Null until it is known what there is to wait for.
       awaited: null,
       // How loud the set is, a number for every CFG.levelEvery seconds or null where that is not
-      // known. Only where the page has no waveform, and not from an app that does not tell it.
+      // known. Only where a waveform is drawn, and not from an app that does not tell it. For the
+      // one of site.bands it is [low, mid, high] in place of a number.
       levels: null,
       pl: null,
       // How often the addresses of its segments have been renewed, and that being done.
@@ -71,13 +72,14 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
       showSongs(emptyText = '') {
         const entries = songsHeard(samples);
         ui.showEntries(entries, onSeek, emptyText);
-        if (run.charted && run.awaited) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000, Math.min(...run.awaited) / 10, run.levels);
+        if (run.charted && run.awaited) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000, Math.min(...run.awaited) / 10, site.tempo.loudness && run.levels);
+        if (run.charted) site.bands?.show(run.levels, track.duration / 1000, track.outline);
         return entries;
       },
       sampleOf: (segIdx) => run.sampleAt.get(timeKey(run.pl.segments[segIdx].start)),
     };
     // Gives it cacheKey, alive and save.
-    if (run.charted && site.tempo.loudness) run.levels = Array(Math.ceil(track.duration / 1000 / CFG.levelEvery)).fill(null);
+    if (run.charted && (site.tempo.loudness || site.bands)) run.levels = Array(Math.ceil(track.duration / 1000 / CFG.levelEvery)).fill(null);
     const measured = !!run.levels;
     Object.assign(run, beginScan(track, samples, () => ({
       complete: run.complete, ...(run.outdated.size && { v: 5 }), ...(measured && { levels: run.levels }),
@@ -241,7 +243,7 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
     run.saveSoon();
   }
 
-  const askForLevels = (run) => run.levels && { levels: CFG.levelEvery };
+  const askForLevels = (run) => run.levels && { levels: CFG.levelEvery, ...(site.bands && { bands: true }) };
   // Keeps how loud the audio of a slice is.
   function keepLevels(run, { levels, levelsFrom }) {
     if (!run.levels) return;
