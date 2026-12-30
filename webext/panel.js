@@ -66,21 +66,32 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     .song { font-weight: 600; }
     /* Has its line also without a name, so that the services never cover the title. */
     .artist { margin-top: 2px; min-height: 18px; color: #a0a0a0; }
-    /* The services show at the right while the song is pointed at. They lie over the end
-       of the artist's last line, which fades out before them, so that they need no room
-       of their own and nothing moves. Each is 20 pixels wide, and all of them fit on one
-       line in the 320 pixels of the smaller cover. The padding reaches the edges of the
-       row, so that a click just beside a service does not jump to the song. */
-    .links { position: absolute; right: -16px; bottom: -8px; height: 18px; padding: 4px 13px 8px 6px; cursor: default; display: flex; align-items: center; opacity: 0; pointer-events: none; }
+    /* The services show at the right while the song is pointed at, over the end of the
+       artist's last line, which fades out before them, so that they need no room of their
+       own and nothing moves. Of more than five, the last three show in full, the one before
+       them at half strength and the one before that barely, which shows that there are more.
+       Pointed at themselves, all of them unfold to the left. Each is 20 pixels wide, and all
+       of them fit on one line in the 320 pixels of the smaller cover. The padding reaches
+       the edges of the row, so that a click just beside a service does not jump to the song. */
+    .meta { --all: calc(var(--services) * 20px); --shown: min(var(--all), 100px); }
+    .meta:has(.links:hover, .links :focus-visible) { --shown: var(--all); }
+    /* The fade is 50 pixels long: 16 and 36 are the middles of the two services in it. While
+       nothing is folded up it lies outside, to the left. */
+    .links { --out: calc(50px - clamp(0px, (var(--all) - var(--shown)) * 10, 50px));
+      position: absolute; right: -16px; bottom: -8px; width: var(--shown); height: 18px; padding: 4px 13px 8px 6px; cursor: default;
+      display: flex; justify-content: flex-end; align-items: center; overflow: clip; opacity: 0; pointer-events: none;
+      mask: linear-gradient(to right, transparent, rgba(0,0,0,.15) 16px, rgba(0,0,0,.5) 36px, #000 50px) right / calc(100% + var(--out)) 100% no-repeat;
+      transition: width .2s ease, mask-size .2s ease; }
     .row:is(:hover, :has(:focus-visible)) .links { opacity: 1; pointer-events: auto; }
     .row:is(:hover, :has(:focus-visible)) .names:not(:has(+ .links:empty)) .artist {
-      --clear: calc(var(--services) * 20px);
       mask: linear-gradient(#000 0 0) top / 100% calc(100% - 18px) no-repeat,
-        linear-gradient(to left, transparent var(--clear), #000 calc(var(--clear) + 28px)) bottom / 100% 18px no-repeat;
+        linear-gradient(to left, transparent, #000 28px) left bottom / calc(100% - var(--shown)) 18px no-repeat;
+      transition: mask-size .2s ease;
     }
+    @media (prefers-reduced-motion: reduce) { .row .links, .row .names .artist { transition: none !important; } }
     .links:empty { display: none; }
     /* No gaps in between, where a click would do nothing. */
-    .links a, .links button { display: inline-flex; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
+    .links a, .links button { display: inline-flex; flex: none; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
     .links button { background: none; border-radius: 0; }
     .links a:hover, .links button:hover, .links button.copied { color: var(--mark-hover); }
     .links svg { width: 14px; height: 14px; fill: currentColor; display: block; }
