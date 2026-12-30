@@ -247,7 +247,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) =
     .panel :is(.row, .actions) { border-top-color: rgba(255,255,255,.1); }
     .panel :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(255,255,255,.1); }
     .panel button:not(.primary, .gear, .art, .links button):hover { background: rgba(255,255,255,.2); }
-    .panel.light { color: #0f0f0f; background: #f2f2f2; --mark: #303030; --mark-hover: #0f0f0f; --mark-ink: #fff; --mark-tint: rgba(0,0,0,.1); }
+    .panel.light { color: #0f0f0f; color-scheme: light; background: #f2f2f2; --mark: #303030; --mark-hover: #0f0f0f; --mark-ink: #fff; --mark-tint: rgba(0,0,0,.1); }
     .panel.light button:not(.primary, .art) { color: #0f0f0f; }
     .panel.light :is(.row, .actions) { border-top-color: rgba(0,0,0,.1); }
     .panel.light :is(.bar, button:not(.primary, .gear, .art, .links button)) { background: rgba(0,0,0,.06); }

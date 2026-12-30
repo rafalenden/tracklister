@@ -62,6 +62,9 @@ globalThis.tracklisterCoverPanel = ({ el, icon, NOTE, prefs, savePrefs, round, p
     .shade.open { opacity: 1; }
     .flip.turning ~ .shade { display: none; }
     @media (prefers-reduced-motion: reduce) { .panel, .panel.open, .flip, .shade { transition: none; } }
+    /* Small, it only scrolls by itself, back to the song that plays: nothing to drag. The
+       scrollbar keeps its room, so that the songs do not move as it goes. */
+    .panel:not(.open) :is(.body, .settings) { scrollbar-color: transparent transparent; }
     .panel:not(.open) .bar { background: rgba(255,255,255,.12); }
     .panel:not(.open) .row { border-top-color: rgba(255,255,255,.1); }
     .panel:not(.open) .status, .panel:not(.open) .artist, .panel:not(.open) .gear, .panel:not(.open) .bpm { color: #e0e0e0; }

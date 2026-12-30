@@ -8,7 +8,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     :host { all: initial; }
     .panel {
       position: relative; display: flex; flex-direction: column; overflow: hidden;
-      font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #f2f2f2;
+      font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #f2f2f2; color-scheme: dark;
       /* What stands out, the same pointed at, what is written on it, and its tint behind a row. */
       --mark: #e6e6e6; --mark-hover: #fff; --mark-ink: #0f0f0f; --mark-tint: rgba(255,255,255,.13);
     }
@@ -27,7 +27,9 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     button.primary:hover { background: var(--mark-hover); }
     .bar { height: 2px; background: #333; }
     .bar > i { display: block; height: 100%; width: 0; background: var(--mark); transition: width .2s; }
-    .body, .settings { overflow-y: auto; overscroll-behavior: contain; }
+    /* No strip behind the scrollbar. Older Safaris do not know this and draw a dark one. */
+    .body, .settings { overflow-y: auto; overscroll-behavior: contain;
+      scrollbar-color: color-mix(in srgb, currentColor 40%, transparent) transparent; }
     .msg { padding: 16px; color: #c8c8c8; }
     .msg.error { color: #ff8a80; }
     .row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; border-top: 1px solid #2c2c2c; }
