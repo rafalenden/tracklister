@@ -18,6 +18,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Tracklister opens the page on which you install its extension.</string>
 	<key>SFSafariWebExtensionConverterVersion</key>
 	<string>27.3</string>
 	<key>SUEnableAutomaticChecks</key>

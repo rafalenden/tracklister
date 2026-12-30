@@ -53,6 +53,24 @@ struct ListedBrowser: Identifiable {
         #endif
     }
     var isFirefox: Bool { id == "org.mozilla.firefox" }
+    /// Where the user installs it. On any other page Firefox blocks the file.
+    var extensionsPage: String { isFirefox ? "about:addons" : "chrome://extensions" }
+
+    /// Opens that page, and tells whether it did. macOS only opens web addresses in a browser, so
+    /// the browser itself is asked to, which the user has to allow once for each of them.
+    func openExtensionsPage() async -> Bool {
+        _ = try? await NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        let (id, page) = (id, extensionsPage)
+        // It waits for the user's answer.
+        return await Task.detached {
+            let event = NSAppleEventDescriptor(
+                eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
+                targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: id),
+                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            event.setParam(NSAppleEventDescriptor(string: page), forKeyword: AEKeyword(keyDirectObject))
+            return (try? event.sendEvent(options: .waitForReply, timeout: 120)) != nil
+        }.value
+    }
 
     /// Shows the extension in Safari's settings. The sandbox does not let the app open that page
     /// in other browsers, so they only come to the front.
@@ -154,10 +172,9 @@ struct BrowserRow: View {
 struct InstallSteps: View {
     let browser: ListedBrowser
     @Environment(\.dismiss) private var dismiss
-    @State private var justCopied = false
+    /// The page could not be opened, so its address was copied.
+    @State private var hasCopied = false
 
-    /// macOS cannot hand Firefox the file, and on any other page Firefox blocks it.
-    private var address: String { browser.isFirefox ? "about:addons" : "chrome://extensions" }
     private var fileName: String { browser.extensionFile?.lastPathComponent ?? "" }
 
     var body: some View {
@@ -174,13 +191,14 @@ struct InstallSteps: View {
                 GridRow {
                     Text("1.")
                     HStack(alignment: .firstTextBaseline) {
-                        Text("Open **\(address)** in \(browser.name).")
+                        Text(hasCopied ? "Paste the address **\(browser.extensionsPage)** in \(browser.name). It is copied." : "Open the page **\(browser.extensionsPage)** in \(browser.name).")
                         Spacer(minLength: 8)
-                        Button(justCopied ? "Copied" : "Copy Address") {
-                            copyToClipboard(address)
-                            justCopied = true
+                        Button("Open Page") {
+                            Task {
+                                hasCopied = await !browser.openExtensionsPage()
+                                if hasCopied { copyToClipboard(browser.extensionsPage) }
+                            }
                         }
-                        .controlSize(.small)
                     }
                 }
                 if !browser.isFirefox {
@@ -191,7 +209,14 @@ struct InstallSteps: View {
                 }
                 GridRow {
                     Text(browser.isFirefox ? "2." : "3.")
-                    Text("Click **Open Folder** here, and drag **\(fileName)** from the Finder onto that page.")
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Drag **\(fileName)** from the folder onto that page.")
+                        Spacer(minLength: 8)
+                        Button("Open Folder") {
+                            // Not selected in there: for anything inside an app the Finder shows the app.
+                            if let folder = browser.extensionFile?.deletingLastPathComponent() { NSWorkspace.shared.open(folder) }
+                        }
+                    }
                 }
                 if browser.isFirefox {
                     GridRow {
@@ -208,11 +233,7 @@ struct InstallSteps: View {
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Open Folder") {
-                    if let file = browser.extensionFile { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                }
-                .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
