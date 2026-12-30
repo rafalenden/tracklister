@@ -830,8 +830,8 @@ describe('a jump to another place in the video', () => {
     const { site } = await onYouTube({ document });
     assert.equal(await site.seek(300, {}, () => false), true);
     assert.equal(video.currentTime, 300);
-    // Again once it plays, as it may have had to load for longer than the bar is shown.
-    const shown = ['mousemove', 500, 250, 300];
-    assert.deepEqual(events, [shown, 'play', shown]);
+    // Again once it plays, as it may have had to load for longer than the bar is shown. Not at the
+    // same place, or YouTube would not take it for a move.
+    assert.deepEqual(events, [['mousemove', 501, 250, 300], 'play', ['mousemove', 500, 250, 300]]);
   });
 });

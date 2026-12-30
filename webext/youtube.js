@@ -144,10 +144,13 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) =
   const adIsShowing = () => !!document.querySelector('#movie_player.ad-showing');
 
   // Shows the controls with the bar for some seconds, as when the pointer moves over the video.
+  // YouTube does not count it as a move when it is where the last one was.
+  let aside = 0; // pixels
   function showControls() {
     const player = document.querySelector('#movie_player');
     const { left, top, width, height } = player.getBoundingClientRect();
-    player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: left + width / 2, clientY: top + height / 2 }));
+    aside = 1 - aside;
+    player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: left + width / 2 + aside, clientY: top + height / 2 }));
   }
 
   // Moves the video that is being watched, and shows on its bar where it goes. An ad is waited for.
