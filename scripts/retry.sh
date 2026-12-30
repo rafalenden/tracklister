@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # Starts a run on GitHub again if it never got a Mac. GitHub has too few of them and gives up
 # after 15 minutes. Such a run has not done anything yet. One that failed for another reason,
-# or that somebody cancelled, is left alone. For the workflow "Try again without a Mac".
+# or that somebody cancelled, is left alone. For the workflow "Retry".
 #
 #   scripts/retry.sh <run id> [--dry-run]
+#   scripts/retry.sh --tidy     removes the finished runs of that workflow from the list
 set -euo pipefail
 
 run=$1
 most=${MOST_ATTEMPTS:-20} # some five hours; GitHub allows 50
 repo=${GITHUB_REPOSITORY:-rafalenden/tracklister}
 say() { tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" <<< "$1"; }
+
+if [ "$run" = --tidy ]; then
+  # The one that this is running in has not finished, so it stays.
+  old=$(gh run list --repo "$repo" --workflow retry.yml --status completed --limit 100 --json databaseId --jq '.[].databaseId')
+  for id in $old; do gh run delete "$id" --repo "$repo" || true; done
+  exit 0
+fi
 
 read -r attempt workflow < <(gh api "repos/$repo/actions/runs/$run" --jq '"\(.run_attempt) \(.workflow_id)"')
 

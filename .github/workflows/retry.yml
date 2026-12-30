@@ -1,6 +1,8 @@
-name: Try again without a Mac
+name: Retry
 
-# After a run of these that did not succeed. See scripts/retry.sh.
+# Starts App and Release again if GitHub had no Mac for them, see scripts/retry.sh. It cannot
+# be a part of them: GitHub does not restart a run from inside, and a run in which one job got
+# no Mac counts as failed, even if another job then did the work (tried on 2026-12-29).
 on:
   workflow_run:
     workflows: [App, Release]
@@ -14,11 +16,16 @@ permissions:
 jobs:
   retry:
     name: Start it again if it got no Mac
-    if: github.event.workflow_run.conclusion != 'success'
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-      - run: bash scripts/retry.sh "$RUN"
+      - if: github.event.workflow_run.conclusion != 'success'
+        run: bash scripts/retry.sh "$RUN"
         env:
           RUN: ${{ github.event.workflow_run.id }}
-          GH_TOKEN: ${{ github.token }}
+      # Or the list of runs would be full of them.
+      - name: Remove the older runs of this workflow
+        if: always()
+        run: bash scripts/retry.sh --tidy
