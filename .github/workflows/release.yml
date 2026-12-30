@@ -113,3 +113,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ needs.release.outputs.next }}
+
+  # Also without a file for Firefox. Once that is there, "Re-run failed jobs" runs this again.
+  page:
+    name: Page
+    needs: [release, firefox]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.release.outputs.next }}
+    uses: ./.github/workflows/page.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

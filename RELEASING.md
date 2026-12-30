@@ -6,23 +6,30 @@ Open [Actions > Release](https://github.com/rafalenden/tracklister/actions/workf
 2. lets [semantic-release](https://semantic-release.gitbook.io/) read the commits since the last `v*` tag and pick the next version;
 3. writes that version into the manifest and the Xcode project, builds the app, signs it and has Apple notarise it;
 4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes and the files to download;
-5. has Mozilla sign the extension for Firefox, without listing it, and adds that file to the release.
+5. has Mozilla sign the extension for Firefox, without listing it, and adds that file to the release;
+6. puts all files on the public [page with the downloads](https://rafalenden.github.io/tracklister/), where the app and Firefox look for updates once a day.
 
-If one of the first four fails, nothing is tagged or released, and the workflow can be run again. If only the last one fails, use **Re-run failed jobs**: it goes on where it was. Mozilla usually takes minutes, but can take a day.
+If one of the first four fails, nothing is tagged or released, and the workflow can be run again. If only one of the last two fails, use **Re-run failed jobs**: it goes on where it was. Mozilla usually takes minutes, but can take a day.
 
 GitHub often has no Mac free, and gives up after 15 minutes. The run then starts again by itself, up to 20 times, which is some five hours. To stop that, cancel the run while it waits. What gets released is `main` as it is when a Mac is there.
 
 Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with "Nothing to release". Run `git pull` afterwards, as the version is committed on GitHub.
 
-**Only rehearse** does the same without the last two steps, and checks Mozilla's key. The run's summary page shows the version and the release notes, and has the files for a week. It is also the way to check the secrets.
+**Only rehearse** does the same without the last three steps, and checks Mozilla's key. The run's summary page shows the version and the release notes, and has the files for a week. It is also the way to check the secrets.
 
 | File | For |
 | --- | --- |
 | `Tracklister-<version>.zip` | Everyone: the app for Mac, with the extension for Safari in it |
 | `Tracklister-for-Chrome-<version>.zip` | Chrome, Edge and Brave: a folder for "Load unpacked" |
-| `Tracklister-for-Firefox-<version>.xpi` | Firefox 140 or newer: drag it onto a window of Firefox. New versions have to be installed the same way |
+| `Tracklister-for-Firefox-<version>.xpi` | Firefox 140 or newer: drag it onto a window of Firefox |
 
-The repository is private, so only its members can download them. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
+The repository is private, so only its members can download them here. The page has copies of the files and of the release notes, without links to the code. `npm run page` builds it in `build/page` to look at, and the workflow [Page](https://github.com/rafalenden/tracklister/actions/workflows/page.yml) publishes it again, such as after a change to the notes of a release. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
+
+## Updates
+
+The app updates itself with [Sparkle](https://sparkle-project.org), together with the extension for Safari in it. Firefox updates its extension itself. The one for Chrome has to be replaced by hand. Copies that are installed keep looking at the same address, so the page must not move.
+
+Sparkle only accepts files that are signed with our key, whose public half is `SUPublicEDKey` in the app's `Info.plist`. A build for the Mac App Store has to go without Sparkle.
 
 ## Commit messages
 
@@ -49,6 +56,7 @@ The workflow needs these [secrets](https://github.com/rafalenden/tracklister/set
 | `APP_STORE_CONNECT_KEY_ID` | The ID of that key |
 | `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID above the list of keys |
 | `FIREFOX_JWT_ISSUER`, `FIREFOX_JWT_SECRET` | The key and the secret from [Mozilla](https://addons.mozilla.org/developers/addon/api/key/). Making new ones there turns off the old ones, which AMP for Bandcamp uses too. Without these two, a release has no file for Firefox |
+| `SPARKLE_PRIVATE_KEY` | The key for updates of the app, made once with Sparkle's `generate_keys` and exported with `generate_keys -x <file>`. Keep a copy: without it, nobody's app accepts another update |
 
 The certificate is valid until 25 January 2028. The two files in `Tracklister/Profiles` tie the app to it, and are in every copy of the app anyway. With a new certificate, or when the app gets another capability from Apple, they need to be replaced: archive the app in Xcode, choose Distribute App > Direct Distribution, and take `Contents/embedded.provisionprofile` out of the app and out of the extension in `Contents/PlugIns`.
 
