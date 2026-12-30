@@ -440,7 +440,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) =
     recordingOf,
     seek,
     position,
-    tempo: { ...tempo, heading: 'Player', loudness: true },
+    tempo: { ...tempo, heading: 'Player', loudness: true, bringUp: showControls },
     STYLE,
     layOut,
     listeningNote: ' YouTube sometimes takes a while to start.',

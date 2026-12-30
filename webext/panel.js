@@ -218,6 +218,23 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     return row;
   }
 
+  // On YouTube the line comes and goes with the controls of the player. From a change in its
+  // settings on these stay, for as long as the pointer is on the settings or the color picker is open.
+  function keepInSight(settings) {
+    let choosing = false; // in the color picker, which is outside of the page
+    let timer;
+    const show = () => {
+      clearTimeout(timer);
+      site.tempo.bringUp();
+      timer = setTimeout(() => (choosing || settings.matches(':hover')) && show(), 1000);
+    };
+    settings.addEventListener('input', (e) => {
+      choosing = e.target.type === 'color';
+      show();
+    });
+    for (const type of ['change', 'focusout']) settings.addEventListener(type, () => (choosing = false));
+  }
+
   function renderSettings() {
     const list = prefs.services;
     const changed = () => {
@@ -266,8 +283,11 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       row.append(toggle);
       return row;
     };
+    const line = el('div');
+    if (site.tempo) line.append(el('h4', null, site.tempo.heading ?? 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption());
+    if (site.tempo?.bringUp) keepInSight(line);
     els.settings.replaceChildren(
-      ...(site.tempo ? [el('h4', null, site.tempo.heading ?? 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption()] : []),
+      line,
       el('h4', null, 'Services · drag to reorder'),
       services,
       el('h4', null, 'Copy tracklist'),

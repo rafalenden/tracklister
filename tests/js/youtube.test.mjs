@@ -835,3 +835,66 @@ describe('a jump to another place in the video', () => {
     assert.deepEqual(events, [['mousemove', 501, 250, 300], 'play', ['mousemove', 500, 250, 300]]);
   });
 });
+
+describe('the settings of the BPM line', () => {
+  // `later` lets a second pass, and `shown` counts how often the bar of the player was brought up since.
+  const setup = async () => {
+    let waiting = new Map();
+    let moves = 0;
+    const player = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 400 }), dispatchEvent: () => void (moves += 1) };
+    const { keepInSight } = await onYouTube({
+      document: { cookie: '', querySelectorAll: () => [], querySelector: (x) => (x === '#movie_player' ? player : null) },
+      setTimeout: (fn) => (waiting.set(fn, fn), fn),
+      clearTimeout: (fn) => waiting.delete(fn),
+    });
+    waiting.clear();
+    const listeners = {};
+    const settings = { hovered: false, matches: (x) => x === ':hover' && settings.hovered, addEventListener: (type, fn) => (listeners[type] = fn) };
+    keepInSight(settings);
+    return {
+      settings,
+      send: (type, input) => listeners[type]({ target: { type: input } }),
+      shown: () => [moves, (moves = 0)][0],
+      later: () => {
+        const due = [...waiting.values()];
+        waiting = new Map();
+        for (const fn of due) fn();
+      },
+    };
+  };
+
+  test('show the bar of the player when something is changed, but not before', async () => {
+    const { settings, send, shown, later } = await setup();
+    settings.hovered = true;
+    later();
+    assert.equal(shown(), 0);
+    for (const input of ['radio', 'checkbox', 'color']) {
+      send('input', input);
+      assert.equal(shown(), 1, input);
+    }
+  });
+
+  test('keep it there while the pointer is on them', async () => {
+    const { settings, send, shown, later } = await setup();
+    settings.hovered = true;
+    send('input', 'radio');
+    send('change', 'radio');
+    for (let i = 0; i < 10; i++) later();
+    assert.equal(shown(), 11);
+    settings.hovered = false;
+    for (let i = 0; i < 3; i++) later();
+    assert.equal(shown(), 0);
+  });
+
+  test('keep it there while the color picker is open, which is outside of the page', async () => {
+    for (const end of ['change', 'focusout']) {
+      const { send, shown, later } = await setup();
+      send('input', 'color');
+      for (let i = 0; i < 10; i++) later();
+      assert.equal(shown(), 11);
+      send(end, 'color');
+      for (let i = 0; i < 3; i++) later();
+      assert.equal(shown(), 0, end);
+    }
+  });
+});

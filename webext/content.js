@@ -109,10 +109,11 @@
   //   position(track)         where the player is in the track, or null
   //   tend(track, jump)       run now and then for the page itself (optional)
   //   tempo                   the chart of how the tempo changes, on the page: { show(course,
-  //                           seconds, until, levels), settle(), color(), heading, loudness }, where
+  //                           seconds, until, levels), settle(), color(), heading, loudness, bringUp() }, where
   //                           course is as from tempoCourse, color() is the one it has until the user
-  //                           picks another, heading is over its settings in place of "Waveform", and
-  //                           loudness is whether it needs levels, as the page has no waveform (optional)
+  //                           picks another, heading is over its settings in place of "Waveform",
+  //                           loudness is whether it needs levels, as the page has no waveform, and
+  //                           bringUp() shows it for some seconds where it is hidden at times (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
   //   coverFirst              whether a single song shows its cover until the panel is
   //                           turned over (optional)
