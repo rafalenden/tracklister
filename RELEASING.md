@@ -7,7 +7,7 @@ Open [Actions > Release](https://github.com/rafalenden/tracklister/actions/workf
 3. writes that version into the manifest and the Xcode project, builds the app, signs it and has Apple notarise it;
 4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes and the files to download;
 5. has Mozilla sign the extension for Firefox, without listing it, and adds that file to the release;
-6. puts all files on the public [page with the downloads](https://rafalenden.github.io/tracklister/), where the app and Firefox look for updates once a day.
+6. puts the files online for everyone, on GitHub Pages, where the app and Firefox look for updates once a day.
 
 If one of the first four fails, nothing is tagged or released, and the workflow can be run again. If only one of the last two fails, use **Re-run failed jobs**: it goes on where it was. Mozilla usually takes minutes, but can take a day.
 
@@ -22,11 +22,11 @@ Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with 
 | `Tracklister-<version>.zip` | Everyone: the app for Mac, with the extensions for all browsers in it |
 | `Tracklister-for-Firefox-<version>.xpi` | Firefox 140 or newer. The next release has it inside the app |
 
-The repository is private, so only its members can download them here. The page has copies of the files and of the release notes, without links to the code. The newest app is always at [Tracklister.zip](https://rafalenden.github.io/tracklister/Tracklister.zip) too, which `enden.com/download/tracklister` leads to. `npm run page` builds the page in `build/page` to look at, and the workflow [Page](https://github.com/rafalenden/tracklister/actions/workflows/page.yml) publishes it again, such as after a change to the notes of a release. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
+The repository is private, so only its members can download them here. For everyone else, [enden.com/download/tracklister](https://enden.com/download/tracklister) always gives out the newest app. It leads to `Tracklister.zip` among the files on GitHub Pages (`public/_redirects` in the project of enden.com). There is no page to look at. `npm run downloads` collects the files in `build/downloads`, and the workflow [Downloads](https://github.com/rafalenden/tracklister/actions/workflows/downloads.yml) puts them online again, such as after a change to the notes of a release. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
 
 ## Updates
 
-The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the same address, so the page must not move.
+The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the same address, so the files must not move.
 
 Sparkle only accepts files that are signed with our key, whose public half is `SUPublicEDKey` in the app's `Info.plist`. A build for the Mac App Store has to go without Sparkle.
 

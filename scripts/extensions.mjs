@@ -11,9 +11,9 @@ const source = join(root, 'webext');
 const target = join(root, 'build', 'extensions');
 
 export const FIREFOX_ID = 'tracklister@enden.com';
-// The page with the downloads, see page.mjs. Copies that are installed look there for new
+// Where the files of the releases are, see downloads.mjs. Copies that are installed look there for new
 // versions, so it has to stay at this address.
-export const PAGE = 'https://rafalenden.github.io/tracklister/';
+export const DOWNLOADS = 'https://rafalenden.github.io/tracklister/';
 // Gives the folder for Chrome the id that Browsers.swift lets in. The Chrome Web Store
 // chooses an id and a key of its own for the first upload. From then on its public key
 // belongs here (Package > View public key) and its id in Browsers.swift.
@@ -36,7 +36,7 @@ export function manifestFor(browser, safari, { store = false } = {}) {
       browser_specific_settings: {
         gecko: {
           id: FIREFOX_ID,
-          update_url: `${PAGE}updates.json`,
+          update_url: `${DOWNLOADS}updates.json`,
           strict_min_version: '140.0', // the first to ask about the data below when installing
           // The app is given the audio of the page, and Shazam a fingerprint of it. Apple's
           // iTunes search is asked for covers that Shazam does not have.

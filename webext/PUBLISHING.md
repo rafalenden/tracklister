@@ -55,7 +55,7 @@ It also needs a screenshot of 1280 × 800 and the address of the privacy policy.
 
 ## Firefox
 
-The Release workflow has Mozilla sign it for our own distribution, see `scripts/firefox.mjs`. The file is in the GitHub release and is not listed anywhere, but Mozilla may review it at any time. The id stays `tracklister@enden.com`, and the scripts are as we wrote them, so no separate source code is needed. Once a day Firefox looks at the [page with the downloads](https://rafalenden.github.io/tracklister/) for a new version, in `updates.json`, and installs it.
+The Release workflow has Mozilla sign it for our own distribution, see `scripts/firefox.mjs`. The file is in the GitHub release and is not listed anywhere, but Mozilla may review it at any time. The id stays `tracklister@enden.com`, and the scripts are as we wrote them, so no separate source code is needed. Once a day Firefox looks for a new version in [updates.json](https://rafalenden.github.io/tracklister/updates.json) and installs it.
 
 The manifest already declares what leaves the browser (`websiteContent`), as Mozilla counts what an app is given. It needs Firefox 140, the first version that asks the user about that.
 

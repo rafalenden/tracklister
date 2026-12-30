@@ -1,14 +1,13 @@
-name: Page
+name: Downloads
 
-# Puts the page with the downloads online, https://rafalenden.github.io/tracklister, see
-# scripts/page.mjs. The Release workflow runs this at its end. Run it by hand after a change to
-# the page or to the notes of a release.
+# Puts the files of the releases online, see scripts/downloads.mjs. The Release workflow runs
+# this at its end. Run it by hand after a change to the notes of a release.
 on:
   workflow_dispatch:
   workflow_call:
 
 concurrency:
-  group: page
+  group: downloads
   cancel-in-progress: false
 
 permissions:
@@ -17,8 +16,8 @@ permissions:
   id-token: write
 
 jobs:
-  page:
-    name: Page with the downloads
+  downloads:
+    name: Files for downloads and updates
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -30,12 +29,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
-      - run: node scripts/page.mjs
+      - run: node scripts/downloads.mjs
         env:
           GH_TOKEN: ${{ github.token }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: build/page
+          path: build/downloads
       - id: deploy
         uses: actions/deploy-pages@v5

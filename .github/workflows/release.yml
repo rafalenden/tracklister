@@ -115,11 +115,11 @@ jobs:
           NEXT: ${{ needs.release.outputs.next }}
 
   # Also without a file for Firefox. Once that is there, "Re-run failed jobs" runs this again.
-  page:
-    name: Page
+  downloads:
+    name: Downloads
     needs: [release, firefox]
     if: ${{ !cancelled() && !inputs.dry_run && needs.release.outputs.next }}
-    uses: ./.github/workflows/page.yml
+    uses: ./.github/workflows/downloads.yml
     secrets: inherit
     permissions:
       contents: read

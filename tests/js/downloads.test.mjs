@@ -3,8 +3,8 @@ import { createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { signedForFirefox } from '../../scripts/embed.mjs';
-import { FIREFOX_ID, PAGE } from '../../scripts/extensions.mjs';
-import { appcastOf, notesOf, pageOf, signer, updatesOf } from '../../scripts/page.mjs';
+import { DOWNLOADS, FIREFOX_ID } from '../../scripts/extensions.mjs';
+import { appcastOf, notesOf, signer, updatesOf } from '../../scripts/downloads.mjs';
 
 const link = (hash) => `([${hash}](https://github.com/rafalenden/tracklister/commit/${hash}0000000000))`;
 const body = `## [1.2.0](https://github.com/rafalenden/tracklister/compare/v1.1.0...v1.2.0) (2026-12-30)
@@ -12,6 +12,7 @@ const body = `## [1.2.0](https://github.com/rafalenden/tracklister/compare/v1.1.
 ### Features
 
 * show <b> & more ${link('abc1234')}
+* **soundcloud:** show the cover ${link('abc5678')}
 
 ### Bug Fixes
 
@@ -20,21 +21,10 @@ const body = `## [1.2.0](https://github.com/rafalenden/tracklister/compare/v1.1.
 const files = (version, names = ['Tracklister-V.zip', 'Tracklister-for-Chrome-V.zip', 'Tracklister-for-Firefox-V.xpi']) => names.map((name) => ({ name: name.replace('V', version), size: 1151460 }));
 const release = (version, more) => ({ tag_name: `v${version}`, published_at: '2026-12-30T17:48:02Z', body, assets: files(version), ...more });
 
-describe('the page with the downloads', () => {
+describe('the files for downloads and updates', () => {
   test('has the notes without links to the code', () => {
-    assert.deepEqual(notesOf(body), [{ title: 'New', items: ['Show <b> & more'] }, { title: 'Fixed', items: ['Panel: keep the list open'] }]);
+    assert.deepEqual(notesOf(body), [{ title: 'New', items: ['Show <b> & more', 'SoundCloud: show the cover'] }, { title: 'Fixed', items: ['Panel: keep the list open'] }]);
     assert.deepEqual(notesOf(null), []);
-  });
-
-  test('has one download, and all files of older versions', () => {
-    const page = pageOf([release('1.2.0', { assets: files('1.2.0', ['Tracklister-V.zip', 'Tracklister-for-Firefox-V.xpi']) }), release('1.1.0')]);
-    const links = [...page.matchAll(/href="(files\/[^"]+)"/g)].map(([, path]) => path);
-    assert.deepEqual(links, ['files/1.2.0/Tracklister-1.2.0.zip', ...['.zip', '-F.xpi', '-C.zip'].map((end) => `files/1.1.0/Tracklister${end.replace(/-(.)\./, (_, x) => ({ F: '-for-Firefox-1.1.0.', C: '-for-Chrome-1.1.0.' })[x]).replace(/^\.zip/, '-1.1.0.zip')}`)]);
-    assert.match(page, /Version 1\.2\.0, 30 December 2026/);
-    assert.match(page, /1\.2 MB/);
-    assert.match(page, /Show &lt;b&gt; &amp; more/);
-    assert.doesNotMatch(page, /github|undefined/i);
-    assert.doesNotMatch(pageOf([release('1.2.0')]), /Older versions/);
   });
 
   test('tells the app of the newest version, signed so that it accepts it', () => {
@@ -62,9 +52,9 @@ describe('the page with the downloads', () => {
     const plist = read('Tracklister/Tracklister/Info.plist');
     const [, feed] = plist.match(/<key>SUFeedURL<\/key>\s*<string>([^<]*)</);
     const [, key] = plist.match(/<key>SUPublicEDKey<\/key>\s*<string>([^<]*)</);
-    assert.equal(feed, `${PAGE}appcast.xml`);
+    assert.equal(feed, `${DOWNLOADS}appcast.xml`);
     assert.equal(Buffer.from(key, 'base64').length, 32);
-    assert.ok(read('webext/setup.html').includes(`href="${PAGE}"`));
+    assert.ok(read('webext/setup.html').includes('href="https://enden.com/download/tracklister"'));
     // The app looks for what embed.mjs puts into it.
     const [, folder, file] = read('Tracklister/Tracklister/Browsers.swift').match(/inside\("([^"]+)", isFolder: true[^]*inside\("([^"]+)", isFolder: false/);
     const embed = read('scripts/embed.mjs');
@@ -73,8 +63,8 @@ describe('the page with the downloads', () => {
 
   test('gives the app the file for Firefox only if it is the right one', async () => {
     const answer = (hash) => async (url) => url.endsWith('updates.json')
-      ? Response.json({ addons: { [FIREFOX_ID]: { updates: [{ update_link: `${PAGE}x.xpi`, update_hash: hash }] } } })
-      : new Response(url === `${PAGE}x.xpi` ? 'signed' : null);
+      ? Response.json({ addons: { [FIREFOX_ID]: { updates: [{ update_link: `${DOWNLOADS}x.xpi`, update_hash: hash }] } } })
+      : new Response(url === `${DOWNLOADS}x.xpi` ? 'signed' : null);
     const { createHash } = await import('node:crypto');
     assert.equal(String(await signedForFirefox(answer(`sha256:${createHash('sha256').update('signed').digest('hex')}`))), 'signed');
     await assert.rejects(signedForFirefox(answer('sha256:other')), /is not the file/);

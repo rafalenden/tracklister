@@ -73,7 +73,7 @@ async function giveUp({ msg, resolve }) {
   if (answered && msg.type !== 'hello') return resolve({ ok: false, error: 'The Tracklister app stopped unexpectedly.' });
   const { os } = await ext.runtime.getPlatformInfo();
   const error = os === 'mac'
-    ? 'The Tracklister app did not answer. Open it from your Applications folder and try again. If you do not have it yet, get it from rafalenden.github.io/tracklister.'
+    ? 'The Tracklister app did not answer. Open it from your Applications folder and try again. If you do not have it yet, download it from enden.com/download/tracklister.'
     : 'Tracklister only works on a Mac, where its app recognises the songs.';
   resolve({ ok: false, native: false, error });
 }

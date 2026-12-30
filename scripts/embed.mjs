@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIREFOX_ID, PAGE } from './extensions.mjs';
+import { FIREFOX_ID, DOWNLOADS } from './extensions.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -20,7 +20,7 @@ export async function signedForFirefox(get = fetch) {
     if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
     return response;
   };
-  const { update_link: link, update_hash: hash } = (await (await load(`${PAGE}updates.json`)).json()).addons[FIREFOX_ID].updates[0];
+  const { update_link: link, update_hash: hash } = (await (await load(`${DOWNLOADS}updates.json`)).json()).addons[FIREFOX_ID].updates[0];
   const file = Buffer.from(await (await load(link)).arrayBuffer());
   if (hash !== `sha256:${createHash('sha256').update(file).digest('hex')}`) throw new Error(`${link} is not the file that updates.json tells of.`);
   return file;
