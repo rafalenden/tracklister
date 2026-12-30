@@ -250,6 +250,23 @@ describe('scanning', () => {
         assert.deepEqual(s.drawn.filter((x) => !inOnePiece(x)), []);
         assert.equal(s.drawn.at(-1).length, 40);
       });
+      test('at once when a scan goes on that only has to find where songs start', async () => {
+        // The second song was first heard 90 seconds into it.
+        const songAt = (time) => (time < 310 ? { ...song().match, matchOffset: time } : { ...song('B', 'Two').match, matchOffset: time - 220 });
+        const samples = Array.from({ length: 40 }, (_, i) => 10 + 30 * i).map((time) => ({ time, match: songAt(time), bpm: 126 }));
+        let before;
+        const s = await setup({
+          stored: { [KEY]: { v: 6, complete: false, samples } },
+          identify: async (msg) => {
+            assert.ok(msg.under);
+            before ??= s.drawn.at(-1)?.length;
+            return { ok: true, matches: [] };
+          },
+        });
+        await s.api.scan(track);
+        assert.ok(s.statuses.includes('validating timestamps 0/1'));
+        assert.equal(before, 40);
+      });
       test('also when a saved scan has only some of the tempos', async () => {
         const s = await setup({ stored: { [KEY]: { v: 5, complete: true, samples: unmeasured() } }, identify: uneven });
         await s.api.scan(track);

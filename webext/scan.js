@@ -618,6 +618,9 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
       await openSet(run);
       if (!run.alive()) return;
       ui.setActions([{ label: 'Stop', onClick: () => stop(run) }]);
+      // Only now is it known how far the line of the chart can go. If every sample was taken
+      // before, the next step that shows something can be minutes away.
+      if (run.samples.length) run.showSongs('Resuming…');
 
       await takeSamples(run, run.plan, 'samples');
       await checkDoubtful(run);
