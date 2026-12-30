@@ -93,13 +93,6 @@ struct BrowserList: View {
             Text("Tracklister in Your Browsers")
                 .font(.headline)
             ForEach(browsers) { BrowserRow(browser: $0, onInstall: onInstall) }
-            if browsers.contains(where: { !$0.isSafari }) {
-                Text("In other browsers, it is under **chrome://extensions**, and in Firefox under **about:addons**.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .padding(16)
         .frame(width: 370)
