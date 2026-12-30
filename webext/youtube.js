@@ -143,7 +143,14 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) =
   const mainVideo = () => document.querySelector('#movie_player video');
   const adIsShowing = () => !!document.querySelector('#movie_player.ad-showing');
 
-  // Moves the video that is being watched. An ad is waited for.
+  // Shows the controls with the bar for some seconds, as when the pointer moves over the video.
+  function showControls() {
+    const player = document.querySelector('#movie_player');
+    const { left, top, width, height } = player.getBoundingClientRect();
+    player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: left + width / 2, clientY: top + height / 2 }));
+  }
+
+  // Moves the video that is being watched, and shows on its bar where it goes. An ad is waited for.
   async function seek(sec, track, stale) {
     for (let pressed = false; ; pressed = true) {
       const video = mainVideo();
@@ -155,7 +162,9 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) =
     }
     const video = mainVideo();
     video.currentTime = sec;
+    showControls();
     await video.play()?.catch(() => {});
+    if (!stale()) showControls(); // it may have had to load for longer than they are shown
     return true;
   }
 

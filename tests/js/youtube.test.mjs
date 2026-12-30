@@ -814,3 +814,24 @@ test('all sites have everything that content.js calls', async () => {
   // Only YouTube gives live tracks, which need these.
   for (const name of ['hear', 'recordingOf']) assert.equal(typeof (await onYouTube()).site[name], 'function', name);
 });
+
+describe('a jump to another place in the video', () => {
+  test('goes on playing from there, and shows the bar of the player', async () => {
+    const events = [];
+    const video = { readyState: 4, currentTime: 0, play: async () => void events.push('play') };
+    const player = {
+      getBoundingClientRect: () => ({ left: 100, top: 50, width: 800, height: 400 }),
+      dispatchEvent: ({ type, clientX, clientY }) => events.push([type, clientX, clientY, video.currentTime]),
+    };
+    const document = {
+      cookie: '', querySelectorAll: () => [],
+      querySelector: (x) => ({ '#movie_player': player, '#movie_player video': video })[x] ?? null,
+    };
+    const { site } = await onYouTube({ document });
+    assert.equal(await site.seek(300, {}, () => false), true);
+    assert.equal(video.currentTime, 300);
+    // Again once it plays, as it may have had to load for longer than the bar is shown.
+    const shown = ['mousemove', 500, 250, 300];
+    assert.deepEqual(events, [shown, 'play', shown]);
+  });
+});
