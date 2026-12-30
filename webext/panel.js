@@ -254,7 +254,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       return row;
     };
     els.settings.replaceChildren(
-      ...(site.tempo ? [el('h4', null, 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption()] : []),
+      ...(site.tempo ? [el('h4', null, site.tempo.heading ?? 'Waveform'), option('Show BPM line', 'tempoLine', site.tempo.settle), colorOption()] : []),
       el('h4', null, 'Services · drag to reorder'),
       services,
       el('h4', null, 'Copy tracklist'),

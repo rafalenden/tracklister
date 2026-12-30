@@ -43,7 +43,10 @@ globalThis.tracklisterApp = ({ CFG, ext, sleep }) => {
   async function identifySlice(pl, segIdx, extra) {
     try {
       const slice = await pl.slice(segIdx);
-      return await nativeIdentify({ ...slice, window: CFG.window, ...extra });
+      const res = await nativeIdentify({ ...slice, window: CFG.window, ...extra });
+      // When in the set they begin: with the audio that was sent, and that can be before the slice.
+      if (res?.levels) res.levelsFrom = pl.segments[segIdx].start - (slice.skip ?? 0);
+      return res;
     } catch (err) {
       return { ok: false, fatal: true, error: wordsFor(err) };
     }

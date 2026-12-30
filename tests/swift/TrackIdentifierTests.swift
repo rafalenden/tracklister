@@ -35,11 +35,24 @@ final class TrackIdentifierTests: XCTestCase {
         let audio = try Data(contentsOf: url).base64EncodedString()
         let whole = await TrackIdentifier.handle(["audio": audio, "measure": true])
         XCTAssertEqual(whole["ok"] as? Bool, true, "\(whole)")
+        XCTAssertNil(whole["levels"])
+        // The levels are those of all the audio, whatever is skipped of it.
+        let loud = await TrackIdentifier.handle(["audio": audio, "measure": true, "skip": 2, "levels": 2])
+        let levels = try XCTUnwrap(loud["levels"] as? [Int])
+        XCTAssertEqual(levels.count, 3)
+        for level in levels { XCTAssertEqual(Double(level), 354, accuracy: 15) } // half as high as it can be, over √2
         // Less than three seconds are left after skipping four.
         for skip in [4, 1e300] {
             let short = await TrackIdentifier.handle(["audio": audio, "measure": true, "skip": skip])
             XCTAssertEqual(short["ok"] as? Bool, false)
         }
+    }
+
+    func testLevels() {
+        let second = Int(AudioReading.sampleRate)
+        let samples = [Float](repeating: 0, count: 2 * second) + [Float](repeating: -0.25, count: 2 * second) + [Float](repeating: 1, count: 100)
+        XCTAssertEqual(TrackIdentifier.levels(of: samples, every: 2), [0, 250]) // what is left over is too short to tell
+        XCTAssertEqual(TrackIdentifier.levels(of: [], every: 2), [])
     }
 
     func testUnreadableAudioInTheMessageIsAnError() async {

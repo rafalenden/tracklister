@@ -79,6 +79,12 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs }) 
     return sidebar.getBoundingClientRect().top > beside.getBoundingClientRect().top + 50 ? beside : sidebar;
   }
 
+  // The bars go from one side of it to the other, and the outline of the last one a pixel further.
+  function waveform() {
+    const box = inHero('waveform-container');
+    return box ? { box, end: box.getBoundingClientRect().width + 1 } : null;
+  }
+
   const { STYLE, layOut } = globalThis.tracklisterCoverPanel({
     el, icon, NOTE, prefs, savePrefs,
     round: 8,
@@ -110,6 +116,14 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs }) 
     waitingFor: hiddenPlayer.waitingFor,
     seek,
     position,
+    tempo: globalThis.tracklisterTempoChart({
+      el, prefs, waveform,
+      color: '#c0c3f7',
+      timeLabel: {
+        style: 'padding: 2px 4px; border-radius: 4px; background: #121212; font: 500 11px/1.4 Menlo, Monaco, Consolas, "Courier New", monospace; -webkit-font-smoothing: antialiased;',
+        above: 24,
+      },
+    }),
     STYLE,
     layOut,
   };

@@ -18,6 +18,7 @@
   const CFG = {
     step: 30, // seconds between samples
     window: 12, // seconds of audio per sample (Shazam's maximum query length)
+    levelEvery: 2, // seconds for which it is measured how loud they are, where the page has no waveform
     autoMinDuration: 10 * 60, // auto-scan tracks at least this long
     concurrency: 6, // slices identified at once
     blend: 150, // seconds a song may play underneath another before Shazam names it
@@ -107,8 +108,10 @@
   //   position(track)         where the player is in the track, or null
   //   tend(track, jump)       run now and then for the page itself (optional)
   //   tempo                   the chart of how the tempo changes, on the page: { show(course,
-  //                           seconds, until), settle(), color }, where course is as from tempoCourse and
-  //                           color is the one it has until the user picks another (optional)
+  //                           seconds, until, levels), settle(), color, heading, loudness }, where
+  //                           course is as from tempoCourse, color is the one it has until the user
+  //                           picks another, heading is over its settings in place of "Waveform", and
+  //                           loudness is whether it needs levels, as the page has no waveform (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
   //   listeningNote           added to what the panel says before the first song (optional)
 

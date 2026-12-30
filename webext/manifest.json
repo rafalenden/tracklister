@@ -42,12 +42,12 @@
     },
     {
       "matches": ["*://www.youtube.com/*"],
-      "js": ["hidden-player.js", "youtube.js", "tempo.js", "tracklist.js", "icons.js", "settings.js", "links.js", "covers.js", "app.js", "panel.js", "scan.js", "live.js", "content.js"],
+      "js": ["hidden-player.js", "tempo-chart.js", "youtube.js", "tempo.js", "tracklist.js", "icons.js", "settings.js", "links.js", "covers.js", "app.js", "panel.js", "scan.js", "live.js", "content.js"],
       "run_at": "document_idle"
     },
     {
       "matches": ["*://www.mixcloud.com/*"],
-      "js": ["hidden-player.js", "mixcloud-player.js", "cover-panel.js", "mixcloud.js", "tempo.js", "tracklist.js", "icons.js", "settings.js", "links.js", "covers.js", "app.js", "panel.js", "scan.js", "live.js", "content.js"],
+      "js": ["hidden-player.js", "mixcloud-player.js", "cover-panel.js", "tempo-chart.js", "mixcloud.js", "tempo.js", "tracklist.js", "icons.js", "settings.js", "links.js", "covers.js", "app.js", "panel.js", "scan.js", "live.js", "content.js"],
       "run_at": "document_idle"
     }
   ],

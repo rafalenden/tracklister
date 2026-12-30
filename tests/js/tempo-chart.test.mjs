@@ -23,13 +23,13 @@ function node(cls = '', width = 0, height = 0) {
     },
     attachShadow() { return (self.shadow = node()); },
     ownerDocument: { documentElement: { clientWidth: 1300 } },
-    getBoundingClientRect: () => (width ? { left: 100, right: 100 + width, width, height } : self.parentNode.getBoundingClientRect()),
+    getBoundingClientRect: () => (width ? { left: 100, right: 100 + width, top: 200, width, height } : self.parentNode.getBoundingClientRect()),
   };
   return self;
 }
 
 // `still` is for users who want no motion.
-function setup({ still = false } = {}) {
+function setup({ still = false, timeLabel } = {}) {
   const made = [];
   let waiting = [];
   let clock = 5000;
@@ -38,13 +38,14 @@ function setup({ still = false } = {}) {
   const create = (_ns, name) => (made.push([name, node()]), made.at(-1)[1]);
   const document = { createElementNS: create, createElement: (name) => create(null, name) };
   run(readWebext('tempo-chart.js'), {
-    globalThis: shared, document, matchMedia: () => ({ matches: still }), requestAnimationFrame: (fn) => waiting.push(fn),
+    globalThis: shared, document, matchMedia: () => ({ matches: still }), requestAnimationFrame: (fn) => waiting.push(fn), performance: { now: () => clock },
   });
   const el = (_tag, cls, text) => Object.assign(node(cls ?? ''), { textContent: text ?? '' });
   const prefs = { tempoLine: true, tempoColor: null };
-  const chart = shared.tracklisterTempoChart({ el, prefs, color: '#ff5500', waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width } });
+  const chart = shared.tracklisterTempoChart({ el, prefs, timeLabel, color: '#ff5500', waveform: () => page.box && { box: page.box, end: page.end ?? page.box.getBoundingClientRect().width, bar: page.bar } });
   const host = () => page.box.children[0];
   const inside = () => host().shadow.children[1];
+  const part = (name) => inside().children[['bars', 'played', 'ahead', 'mask', 'dot', 'says'].indexOf(name)];
   // Lets the browser draw for that many ms, at 50 frames a second.
   const wait = (ms) => {
     for (const end = clock + ms; clock < end; clock += 20) for (const fn of waiting.splice(0)) fn(clock);
@@ -60,7 +61,7 @@ function setup({ still = false } = {}) {
     // Up to which pixel of the waveform the line can be seen, or null when nothing hides it.
     seen: () => {
       if (inside().classList.contains('whole')) return null;
-      const [mask, behind] = [inside().children[0], inside().children[0].children[0]].map((x) => Number(x.style.transform.match(/^translateX\((-?[\d.]+)px\)$/)[1]));
+      const [mask, behind] = [part('mask'), part('mask').children[0]].map((x) => Number(x.style.transform.match(/^translateX\((-?[\d.]+)px\)$/)[1]));
       assert.equal(mask, -behind, 'the line itself stays where it is');
       return page.box.getBoundingClientRect().width + parseFloat(inside().style['--beside']) - behind;
     },
@@ -70,9 +71,20 @@ function setup({ still = false } = {}) {
     color: () => inside().style['--color'],
     isBlack: () => inside().classList.contains('black'),
     isRainbow: () => inside().classList.contains('rainbow'),
-    dot: () => inside().children[1].style['--here'],
+    dot: () => part('dot').style['--here'],
     line: () => made.find(([name]) => name === 'path')[1].attributes.d,
-    says: () => (inside().classList.contains('pointing') ? inside().children.at(-1).textContent : null),
+    saysAt: () => ['left', 'top'].map((side) => parseFloat(part('says').style[side])),
+    // The heights of the bars that are drawn here, and how much of the right of those is cut off that are colored as played.
+    bars: () => part('bars').children[1].attributes.d.match(/v-\d+/g)?.map((x) => Number(x.slice(2))) ?? [],
+    unplayed: () => Number(part('played').style.clipPath.match(/^inset\(0 ([\d.]+)px 0 0\.0px\)$/)[1]),
+    // From where to where they are in the light color, or null when nowhere.
+    light: () => {
+      const [right, left] = part('ahead').style.clipPath.match(/^inset\(0 ([\d.]+)px 0 ([\d.]+)px\)$/).slice(1).map(Number);
+      const to = page.box.getBoundingClientRect().width - right;
+      return to > left ? [left, to] : null;
+    },
+    dotAt: () => ['left', 'top'].map((side) => parseFloat(part('dot').style[side])),
+    says: () => (inside().classList.contains('pointing') ? part('says').textContent : null),
   };
 }
 const course = (...points) => points.map(([time, bpm]) => ({ time, bpm }));
@@ -276,6 +288,21 @@ describe('the tempo chart', () => {
       c.wait(3000);
       assert.equal(c.seen(), null);
     });
+    test('and glides to the next answer where those come slowly, instead of stopping after each', () => {
+      const after = (gap) => {
+        const c = setup();
+        const upTo = (n) => c.begin(course(...Array.from({ length: n + 1 }, (_, i) => [i * 10, 130])), 1000, n * 10 + 1);
+        for (let n = 10; n < 20; n++) { upTo(n); c.wait(gap); }
+        upTo(20);
+        const from = c.seen();
+        c.wait(gap / 2);
+        const halfway = c.seen();
+        c.wait(gap / 2);
+        return [halfway - from, c.seen() - halfway];
+      };
+      const [first, second] = after(1500);
+      assert.ok(first > second && second > first / 3, `still on its way: ${first}, ${second}`);
+    });
     test('and says no tempo where it has not been drawn yet', () => {
       const c = setup();
       c.begin(steady, 1000);
@@ -321,6 +348,168 @@ describe('the tempo chart', () => {
     listeners.pointerleave();
     assert.equal(c.says(), null);
   });
+  test('says the tempo right at the line everywhere on a waveform', () => {
+    const c = setup();
+    c.show(course([0, 130], [30, 130], [970, 130], [1000, 130]), 1000);
+    assert.equal(c.host().style.cssText, '');
+    for (const x of [1, 999]) {
+      c.page.box.listeners.pointermove({ clientX: 100 + x });
+      assert.deepEqual(c.saysAt(), c.dotAt());
+    }
+  });
+  test('stays on top of the time that the site shows at the pointer, and in line with that', () => {
+    const c = setup({ timeLabel: { style: 'color: red', above: 24 } });
+    c.show(course(...Array.from({ length: 11 }, (_, i) => [i * 100, 130])), 1000);
+    const bottoms = [210, 230, 250, 290].map((clientY) => {
+      c.page.box.listeners.pointermove({ clientX: 100 + 520, clientY });
+      const [x, y] = c.saysAt();
+      assert.deepEqual([x, c.dotAt()[0]], [520, 500], 'the dot is where the tempo was measured');
+      const bottom = 200 + y - 7;
+      assert.ok(bottom <= clientY - 24 - 2, 'it does not touch the time');
+      return bottom;
+    });
+    assert.deepEqual(bottoms.slice(0, 2), [184, 204], 'goes up with the pointer');
+    assert.equal(bottoms.at(-1), 200 + c.dotAt()[1] - 7, 'but not down over the line');
+  });
+  describe('over a waveform that is drawn here, in place of the bar of a player', () => {
+    // 1000 seconds, of which the first half is at 130 and the second at 140, on 300 pixels, which are 100 bars.
+    const points = Array.from({ length: 41 }, (_, i) => [i * 25, i < 20 ? 130 : 140]);
+    const start = (options) => {
+      const c = setup(options);
+      let played = 0;
+      Object.assign(c.page, { box: node('', 300, 6), bar: { height: 43, played: () => played } });
+      c.play = (x) => ((played = x), c.follow());
+      return c;
+    };
+    const loud = (tell) => Array.from({ length: 500 }, (_, i) => tell(i * 2)); // for every two seconds
+    test('has its own height there, whatever that of the bar is', () => {
+      const c = start();
+      c.show(course(...points), 1000, undefined, loud(() => 250));
+      assert.match(c.line(), /^M2\.5 40\.5L.*L297\.5 18\.1$/);
+      assert.equal(c.host().style.cssText, 'top: auto; height: 43px;');
+      const before = c.line();
+      c.page.box.getBoundingClientRect = () => ({ left: 100, right: 400, top: 200, width: 300, height: 9 });
+      c.settle();
+      assert.equal(c.line(), before);
+    });
+    test('has the line at the bottom of the bars where the set is slowest, also when it hardly changes', () => {
+      const c = start();
+      c.show(course([0, 128], [250, 129], [500, 128], [750, 128], [1000, 128]), 1000, undefined, loud(() => 250));
+      const ys = c.line().match(/ [\d.]+/g).map(Number);
+      assert.deepEqual([ys[0], ys.at(-1)], [40.5, 40.5]);
+      assert.ok(ys[1] > 35 && ys[1] < 38, `a little up where it is a little faster: ${ys[1]}`);
+    });
+    test('has a bar for every three pixels, as high as the set is loud there next to the loudest part', () => {
+      const c = start();
+      c.show(course(...points), 1000, undefined, loud((time) => (time < 500 ? 75 : time < 750 ? 300 : 0)));
+      assert.deepEqual(c.bars(), [...Array(50).fill(23), ...Array(25).fill(43), ...Array(25).fill(3)]);
+    });
+    test('goes on across a short part that is not known, but is low where nothing is known yet', () => {
+      const c = start();
+      c.show(course(...points), 1000, 700, loud((time) => (time < 100 || (time >= 120 && time < 700) ? 300 : null)));
+      assert.deepEqual(c.bars(), [...Array(70).fill(43), ...Array(30).fill(3)]);
+      c.show(course(...points), 1000, 700, loud((time) => (time < 100 || (time >= 200 && time < 700) ? 300 : null)));
+      assert.deepEqual(c.bars().slice(9, 21), [43, ...Array(10).fill(3), 43]);
+    });
+    test('is there before any tempo is known, with bars that rise', () => {
+      const c = start();
+      c.begin([], 1000, 0, loud(() => null));
+      assert.deepEqual(c.bars(), Array(100).fill(3));
+      c.begin([], 1000, 100, loud((time) => (time < 100 ? 300 : null)));
+      c.wait(100);
+      const [first, , last] = [c.bars()[0], 0, c.bars()[99]];
+      assert.ok(first > 5 && first < 40, `on its way up: ${first}`);
+      assert.equal(last, 3);
+      c.wait(3000);
+      assert.equal(c.bars()[0], 43);
+      assert.equal(c.frames(), 0);
+      c.page.box.listeners.pointermove({ clientX: 200, clientY: 0 });
+      assert.equal(c.says(), null);
+      // The next page, until something is known of what is on it.
+      c.show([]);
+      assert.equal(c.host(), undefined);
+    });
+    test('has them at their height at once when the player changes its size, or for those who want no motion', () => {
+      const c = start();
+      c.show(course(...points), 1000, undefined, loud(() => 300));
+      c.page.box.getBoundingClientRect = () => ({ left: 100, right: 700, top: 200, width: 600, height: 6 });
+      c.settle();
+      assert.deepEqual(c.bars(), Array(200).fill(43));
+      const still = start({ still: true });
+      still.begin(course(...points), 1000, undefined, loud(() => 300));
+      assert.deepEqual(still.bars(), Array(100).fill(43));
+    });
+    test('is drawn from left to right like on the waveform of a site', () => {
+      const c = start();
+      c.show(course(...points), 1000, 610, loud(() => 300));
+      assert.equal(c.seen(), 180);
+      c.begin(course(...points), 1000, undefined, loud(() => 300));
+      c.wait(200);
+      assert.ok(c.seen() > 186 && c.seen() < 270, `goes on from there: ${c.seen()}`);
+      c.wait(5000);
+      assert.equal(c.seen(), null);
+    });
+    test('is colored as far as the set was played', () => {
+      const c = start();
+      c.show(course(...points), 1000, 610, loud(() => 300));
+      assert.equal(c.unplayed(), 300);
+      c.play(120.5);
+      assert.equal(c.unplayed(), 179.5);
+      c.play(301);
+      assert.equal(c.unplayed(), 0);
+    });
+    test('is light from there to the pointer, forward or back, and only while there is one', () => {
+      const c = start();
+      const { listeners } = c.page.box;
+      c.begin([], 1000, 0, loud(() => null)); // before any tempo is known
+      c.play(120);
+      assert.equal(c.light(), null);
+      listeners.pointermove({ clientX: 100 + 200 });
+      assert.deepEqual(c.light(), [120, 200]);
+      c.play(130);
+      assert.deepEqual(c.light(), [130, 200], 'goes on as the set is played');
+      listeners.pointermove({ clientX: 100 + 50 });
+      assert.deepEqual(c.light(), [50, 130]);
+      assert.equal(c.unplayed(), 170);
+      listeners.pointermove({ clientX: 100 + 320 });
+      assert.deepEqual(c.light(), [130, 300]);
+      listeners.pointerleave();
+      assert.equal(c.light(), null);
+      // The player takes the waveform away under the pointer, as for an ad, and it comes back.
+      listeners.pointermove({ clientX: 100 + 200 });
+      const { box } = c.page;
+      c.page.box = null;
+      c.settle();
+      c.page.box = box;
+      c.settle();
+      assert.equal(c.light(), null);
+    });
+    test('says the tempo right over the bars, in line with the pointer and within the width of the player', () => {
+      const c = start();
+      c.show(course(...points), 1000, undefined, loud(() => 300));
+      for (const [x, dot, says] of [[1, 2.5, 44], [151, 150, 151], [299, 297.5, 256]]) {
+        c.page.box.listeners.pointermove({ clientX: 100 + x });
+        assert.deepEqual([c.dotAt()[0], ...c.saysAt()], [dot, says, 7]);
+      }
+    });
+    test('says the tempo in line with the time that the site shows, also when that moves after the pointer', () => {
+      let time = null;
+      const c = start({ timeLabel: { style: '', place: () => time } });
+      c.show(course(...points), 1000, undefined, loud(() => 300));
+      c.page.box.listeners.pointermove({ clientX: 110 });
+      assert.deepEqual(c.saysAt(), [44, 7], 'at the pointer while there is none');
+      time = { left: 200, width: 40 };
+      c.follow();
+      assert.deepEqual(c.saysAt(), [120, 7]);
+    });
+    test('follows nothing while it is not on the page', () => {
+      const c = start();
+      c.show(course(...points), 1000);
+      c.page.box = null;
+      c.settle();
+      assert.doesNotThrow(() => c.play(500));
+    });
+  });
 });
 
 describe('the waveform on SoundCloud', async () => {
@@ -336,5 +525,79 @@ describe('the waveform on SoundCloud', async () => {
     assert.deepEqual(await find({ sliders: [slider(1, node('', 40, 10)), slider(200000, node('', 700, 80)), slider(3647120, box, bar)] }), { box, end: 782 });
     assert.deepEqual(await find({ sliders: [slider(3647120)] }), { box, end: 784 });
     assert.equal(await find({ sliders: [slider(1), slider(200000)] }), null);
+  });
+});
+
+describe('the waveform on Mixcloud', () => {
+  test('is the one at the top of the page that shows, up to the outline of its last bar', async () => {
+    const [hidden, shown] = [node('', 1290, 82), node('', 1290, 82)];
+    hidden.getBoundingClientRect = () => ({ width: 0 });
+    const find = async (boxes) => {
+      const document = { cookie: '', querySelector: () => null, querySelectorAll: (x) => (x === '[data-testid="playerHero"] [data-testid="waveform-container"]' ? boxes : []) };
+      return (await loadContent({ document, window: { addEventListener() {} }, location: new URL('https://www.mixcloud.com/dj/show/') })).waveform(3600);
+    };
+    assert.deepEqual(await find([hidden, shown]), { box: shown, end: 1291 });
+    assert.equal(await find([hidden]), null);
+  });
+});
+
+describe('the place of the line on YouTube', () => {
+  const find = async ({ max = 4304, width = 943, ad = false, bar = true, scrubber = true, time = null } = {}) => {
+    const watched = [];
+    const tooltip = { style: { getPropertyValue: () => tooltip.style.up ?? '' }, querySelector: () => time && { getBoundingClientRect: () => time } };
+    const styles = [];
+    const knob = { getBoundingClientRect: () => ({ left: 300, width: 12 }) };
+    const box = {
+      getAttribute: (name) => (name === 'aria-valuemax' ? String(max) : null),
+      getBoundingClientRect: () => ({ left: 100, width, height: 6, bottom: 556 }),
+      querySelector: (x) => (x === '.ytp-scrubber-container' && scrubber ? knob : null),
+    };
+    const document = {
+      cookie: '',
+      head: { append: (x) => styles.push(x.textContent) },
+      createElement: () => ({}),
+      querySelector: (x) => (x.startsWith('#movie_player .ytp-progress-bar') ? (bar ? box : null) : x === '#movie_player.ad-showing' && ad ? {} : x === '#movie_player .ytp-tooltip' ? tooltip : null),
+      querySelectorAll: () => [],
+    };
+    let moved;
+    class MutationObserver { constructor(fn) { moved = fn; } observe(x) { watched.push(x === knob ? 'knob' : x === tooltip && 'time'); } disconnect() {} }
+    const getComputedStyle = () => ({ translate: tooltip.style.up ? `0px ${tooltip.style.up}` : 'none' });
+    const { waveform } = await loadContent({ document, MutationObserver, getComputedStyle, window: { addEventListener() {} }, location: new URL('https://www.youtube.com/') });
+    waveform(4304);
+    const found = waveform(4304);
+    return { found: found && { ...found, box: found.box === box }, watched, styles, tooltip, moved: () => moved() };
+  };
+  test('is that of the bar of the player, which is hidden, and its knob is followed', async () => {
+    const { found, watched, styles } = await find();
+    const { played, ...place } = found.bar;
+    assert.deepEqual([found.box, found.end, { ...place }], [true, 943, { height: 40 }]);
+    assert.equal(played(), 206);
+    assert.deepEqual(watched, ['knob', 'time'], 'once, however often it is looked for');
+    assert.equal(styles.length, 1);
+    assert.match(styles[0], /:has\(> tracklister-tempo\) > :not\(tracklister-tempo\) \{ opacity: 0/);
+  });
+  test('has the time moved up just as far as the tempo needs to fit in under it, wherever YouTube has it', async () => {
+    // From the bottom of the bar: 40 pixels of bars, 31 of the tempo and 4 in between.
+    for (const [bottom, up] of [[517, '-36px'], [531, '-50px']]) {
+      const time = { bottom, height: 31 };
+      const { tooltip, moved } = await find({ time });
+      let changes = 0;
+      tooltip.style.setProperty = (_name, value) => ((tooltip.style.up = value), changes++, (time.bottom = bottom + parseFloat(value)));
+      moved();
+      assert.equal(tooltip.style.up, up);
+      assert.equal(time.bottom, 556 - 75);
+      moved();
+      assert.equal(changes, 1, 'and not again, as that would never end');
+    }
+    const { tooltip, moved } = await find({ time: { bottom: 0, height: 0 } });
+    moved();
+    assert.equal(tooltip.style.up, undefined, 'the label of a button is left where it is');
+  });
+  test('is nowhere while the bar is that of an ad or another video, or there is none', async () => {
+    for (const other of [{ ad: true }, { max: 15 }, { width: 0 }, { bar: false }, { scrubber: false }]) {
+      const { found, styles } = await find(other);
+      assert.equal(found, null);
+      assert.deepEqual(styles, []);
+    }
   });
 });

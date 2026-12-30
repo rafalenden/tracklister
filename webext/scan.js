@@ -51,6 +51,9 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
       // of order, so it goes only as far as the first of these, or there would be pieces of it
       // ahead of its end. Null until it is known what there is to wait for.
       awaited: null,
+      // How loud the set is, a number for every CFG.levelEvery seconds or null where that is not
+      // known. Only where the page has no waveform, and not from an app that does not tell it.
+      levels: null,
       pl: null,
       // How often the addresses of its segments have been renewed, and that being done.
       generation: 0,
@@ -68,13 +71,17 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
       showSongs(emptyText = '') {
         const entries = songsHeard(samples);
         ui.showEntries(entries, onSeek, emptyText);
-        if (run.charted && run.awaited) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000, Math.min(...run.awaited) / 10);
+        if (run.charted && run.awaited) site.tempo.show(tempoCourse(samples, entries), track.duration / 1000, Math.min(...run.awaited) / 10, run.levels);
         return entries;
       },
       sampleOf: (segIdx) => run.sampleAt.get(timeKey(run.pl.segments[segIdx].start)),
     };
     // Gives it cacheKey, alive and save.
-    Object.assign(run, beginScan(track, samples, () => ({ complete: run.complete, ...(run.outdated.size && { v: 5 }) })));
+    if (run.charted && site.tempo.loudness) run.levels = Array(Math.ceil(track.duration / 1000 / CFG.levelEvery)).fill(null);
+    const measured = !!run.levels;
+    Object.assign(run, beginScan(track, samples, () => ({
+      complete: run.complete, ...(run.outdated.size && { v: 5 }), ...(measured && { levels: run.levels }),
+    })));
     run.findCovers = coverFinder(samples, run.alive, () => run.showSongs(), () => run.saveNow());
     return run;
   }
@@ -134,7 +141,9 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
     if (!run.alive()) return false;
     if (!Array.isArray(cached?.samples)) return true;
     samples.push(...cached.samples);
-    // Measuring takes seconds here, but on the other sites it would take their hidden player.
+    // Of scans from before that was measured there is nothing, and null where the app did not tell it.
+    if (run.levels && cached.levels !== undefined) run.levels = cached.levels;
+    // On SoundCloud this takes seconds. The other sites need their hidden player for it, but only once for a set.
     if (run.charted && !(cached.v >= 6)) for (const s of samples) if (!s.under) outdated.add(s);
     // Older scans tried fewer tempos and did not check doubtful songs,
     // so they carry on with that instead of counting as finished. The same
@@ -155,7 +164,7 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
 
   function showSaved(run) {
     run.complete = true;
-    const awaited = (run.awaited = new Set(unmeasured(run).map((s) => timeKey(s.time))));
+    const awaited = (run.awaited = new Set(unmeasured(run).filter((s) => !run.charted || hasNoTempo(run, s)).map((s) => timeKey(s.time))));
     showFinished(run, run.showSongs('Shazam did not recognise anything in this set.'), ' (saved)');
     run.findCovers();
     // What could not be measured is not waited for any longer.
@@ -232,6 +241,17 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
     run.saveSoon();
   }
 
+  const askForLevels = (run) => run.levels && { levels: CFG.levelEvery };
+  // Keeps how loud the audio of a slice is.
+  function keepLevels(run, { levels, levelsFrom }) {
+    if (!run.levels) return;
+    if (!levels) return void (run.levels = null); // an app from before that was measured
+    levels.forEach((level, i) => {
+      const at = Math.round(levelsFrom / CFG.levelEvery) + i;
+      if (at < run.levels.length) run.levels[at] = level;
+    });
+  }
+
   // Counts what gets no answer, and gives the scan up when that is hopeless.
   function countFailure(run, res) {
     run.failures += 1;
@@ -275,7 +295,7 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
         let res;
         for (let attempt = 0; attempt < 2 && !run.stopped; attempt++) {
           const gen = run.generation;
-          res = await identifySlice(run.pl, segIdx, tempos && { tempos: true });
+          res = await identifySlice(run.pl, segIdx, tempos ? { tempos: true } : askForLevels(run));
           if (res?.ok || run.stopped || !isExpired(res)) break;
           await refresh(run, gen).catch(() => {});
         }
@@ -283,11 +303,12 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
         run.awaited.delete(timeKey(run.pl.segments[segIdx].start));
         // Keep the result even if the user has navigated away meanwhile.
         if (res?.ok) keepSample(run, segIdx, res, { tempos, extra });
+        if (res?.ok && !tempos) keepLevels(run, res);
         if (!run.alive()) return;
         done += 1;
         if (res?.ok) run.failures = 0;
         else countFailure(run, res);
-        if (res?.match || res?.bpm) render();
+        if (res?.match || res?.bpm || res?.levels) render();
         else showStatus();
       }
     };
@@ -500,14 +521,17 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
   }
 
   // ------------------------------------------------------------- the tempo
-  // Measures the tempo of songs from scans saved before that was done. A few
-  // samples of each are enough, but the chart needs them all, also those without
-  // a song. This is a bonus: it says nothing when it fails, and the next visit
-  // tries again.
+  // Measures the tempo of songs from scans saved before that was done, and how loud the set
+  // is where the chart needs that. A few samples of each song are enough, but the chart needs
+  // them all, also those without a song. This is a bonus: it says nothing when it fails, and
+  // the next visit tries again.
 
   const PER_SONG = 5;
-  function unmeasured({ samples, charted, outdated }) {
-    if (charted) return samples.filter((s) => !s.under && (s.bpm === undefined || outdated.has(s))).sort((a, b) => a.time - b.time);
+  const hasNoTempo = ({ outdated }, s) => s.bpm === undefined || outdated.has(s);
+  const hasNoLevel = ({ levels }, s) => !!levels && levels[Math.floor(s.time / CFG.levelEvery) + 1] === null;
+  function unmeasured(run) {
+    const { samples, charted } = run;
+    if (charted) return samples.filter((s) => !s.under && (hasNoTempo(run, s) || hasNoLevel(run, s))).sort((a, b) => a.time - b.time);
     return songsHeard(samples).flatMap((e) => {
       const own = e.samples.filter((s) => !s.under);
       const todo = own.filter((s) => s.bpm === undefined);
@@ -524,11 +548,15 @@ globalThis.tracklisterScan = ({ CFG, ext, site, ui, rules, app, beginScan, seekT
       while (run.alive() && queue.length) {
         const sample = queue.shift();
         const i = segmentAt.get(timeKey(sample.time));
-        const res = i !== undefined && (await identifySlice(pl, i, { measure: true }));
+        // The audio of the one before can have gone on until here.
+        if (!hasNoTempo(run, sample) && !hasNoLevel(run, sample)) continue;
+        const res = i !== undefined && (await identifySlice(pl, i, { measure: true, ...askForLevels(run) }));
         if (res && !res.ok) return;
+        const known = !hasNoTempo(run, sample);
         run.outdated.delete(sample);
         if (!res) continue;
-        sample.bpm = res.bpm ?? null;
+        if (!known) sample.bpm = res.bpm ?? null;
+        keepLevels(run, res);
         run.awaited.delete(timeKey(sample.time));
         run.saveSoon();
         if (run.alive()) run.showSongs();

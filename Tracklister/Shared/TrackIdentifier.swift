@@ -6,6 +6,7 @@
 //  it, and matches it against the Shazam catalogue with ShazamKit.
 //
 
+import Accelerate
 import AVFoundation
 import Foundation
 import ShazamKit
@@ -77,6 +78,11 @@ nonisolated enum TrackIdentifier {
                 if let match = try await shazam(samples) { reply["match"] = match }
                 measure(samples)
             }
+            // Of all the audio that came along, also what is before and after the window.
+            if let seconds = number(message["levels"], in: 0.5...10) {
+                let samples = try? await decode(audio, fileExtension: ext, skip: 0, duration: 60)
+                reply["levels"] = levels(of: samples ?? [], every: seconds)
+            }
             return reply
         } catch let error as ScanError {
             var reply: [String: Any] = ["ok": false, "error": error.message]
@@ -93,6 +99,18 @@ nonisolated enum TrackIdentifier {
     static func number(_ value: Any?, in range: ClosedRange<Double>) -> Double? {
         guard let number = (value as? NSNumber)?.doubleValue, number.isFinite else { return nil }
         return min(range.upperBound, max(range.lowerBound, number))
+    }
+
+    /// How loud each `seconds` of mono audio are, in thousandths of the loudest there is.
+    static func levels(of samples: [Float], every seconds: Double) -> [Int] {
+        let length = Int(seconds * AudioReading.sampleRate)
+        return samples.withUnsafeBufferPointer { all in
+            stride(from: 0, through: all.count - length, by: length).map { start in
+                var level: Float = 0
+                vDSP_rmsqv(all.baseAddress! + start, 1, &level, vDSP_Length(length))
+                return Int((level * 1000).rounded())
+            }
+        }
     }
 
     /// Largest slice that is accepted in a message: far more than a minute of audio.

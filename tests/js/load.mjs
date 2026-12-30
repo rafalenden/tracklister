@@ -29,8 +29,8 @@ const EXPORTS = {
   ],
   'soundcloud-panel.js': ['pageCover', 'standInPlace', 'waveform'],
   'cover-panel.js': ['turnPage'],
-  'youtube.js': ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer'],
-  'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage'],
+  'youtube.js': ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer', 'waveform'],
+  'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage', 'waveform'],
   'tracklist.js': ['planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor'],
   'settings.js': ['prefs', 'loadPrefs', 'SERVICE_IDS'],
   'links.js': ['songLink', 'serviceLinks', 'toText'],
@@ -58,7 +58,7 @@ export async function loadContent({ storage = fakeStorage(), sendMessage, ...ove
     document: { cookie: '', querySelector: () => null, querySelectorAll: () => [] },
     location: new URL('https://soundcloud.com/'),
     window: {},
-    performance: { getEntriesByType: () => [] },
+    performance: { getEntriesByType: () => [], now: () => 0 },
     navigator: {},
     fetch: async (url) => {
       throw new Error(`Unexpected request: ${url}`);

@@ -4,7 +4,7 @@
 // and says what the functions at the end are for.
 'use strict';
 
-globalThis.tracklisterSite = ({ CFG, sleep, el, icon, wordsOf, saved }) => {
+globalThis.tracklisterSite = ({ CFG, sleep, el, icon, prefs, wordsOf, saved }) => {
   // ----------------------------------------------------------------- the video
 
   // The video that is being watched on YouTube, or null on other pages.
@@ -160,6 +160,70 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, wordsOf, saved }) => {
   }
 
   const position = (track) => (track.live || adIsShowing() ? null : mainVideo()?.currentTime);
+
+  // YouTube has no waveform, so one is drawn in place of the bar of the player, and comes and goes
+  // with the controls. YouTube's own bar is still there and takes the clicks, now as high as the
+  // waveform, but cannot be seen. The curve of what is replayed most would be right behind the
+  // waveform, so it is left out.
+  const HEIGHT = 40; // pixels
+  const BAR_STYLE = `
+    .ytp-progress-bar:has(> tracklister-tempo) > :not(tracklister-tempo) { opacity: 0 !important; }
+    .ytp-progress-bar:has(> tracklister-tempo) .ytp-progress-bar-padding { height: ${HEIGHT}px !important; }
+    .ytp-progress-bar-container:has(tracklister-tempo) .ytp-heat-map-container { display: none !important; }
+    #movie_player:has(tracklister-tempo) .ytp-tooltip-progress-bar-style { translate: 0 var(--tracklister-up, 0); }
+  `;
+  let knob = null; // YouTube's own, which it moves as the video plays and while it is dragged
+  let tooltip = null; // the time where the bar is pointed at, with a picture over it
+  let moves = null;
+
+  const timeInTooltip = () => {
+    const time = tooltip?.querySelector('.ytp-tooltip-progress-bar-pill')?.getBoundingClientRect();
+    return time?.height > 0 ? time : null;
+  };
+  // Moves the tooltip up just as far as the tempo needs to fit in between the time and the bars.
+  // YouTube has it higher on some videos than on others.
+  const [TEMPO, APART] = [31, 4]; // pixels, how high the tempo is and from there to the time
+  function makeRoom() {
+    const time = timeInTooltip();
+    const bar = document.querySelector('#movie_player .ytp-progress-bar:has(> tracklister-tempo)');
+    if (!time || !bar) return;
+    const already = parseFloat(getComputedStyle(tooltip).translate.split(' ')[1]) || 0;
+    const up = `${Math.round(already + bar.getBoundingClientRect().bottom - HEIGHT - TEMPO - APART - time.bottom)}px`;
+    if (tooltip.style.getPropertyValue('--tracklister-up') !== up) tooltip.style.setProperty('--tracklister-up', up);
+  }
+  function waveform(seconds) {
+    const bar = document.querySelector('#movie_player .ytp-progress-bar');
+    // An ad has the same bar, but in its own length.
+    if (!bar || adIsShowing() || Math.abs(Number(bar.getAttribute('aria-valuemax')) - seconds) > 2) return null;
+    const { width } = bar.getBoundingClientRect();
+    const found = bar.querySelector('.ytp-scrubber-container');
+    if (!width || !found) return null;
+    const label = document.querySelector('#movie_player .ytp-tooltip');
+    if (found !== knob || label !== tooltip) {
+      if (!knob) document.head.append(el('style', null, BAR_STYLE));
+      [knob, tooltip] = [found, label];
+      moves?.disconnect();
+      moves = new MutationObserver(() => {
+        makeRoom();
+        tempo.follow();
+      });
+      for (const node of [knob, tooltip]) if (node) moves.observe(node, { attributes: true, attributeFilter: ['style'] });
+    }
+    const played = () => {
+      const { left, width } = knob.getBoundingClientRect();
+      return left + width / 2 - bar.getBoundingClientRect().left;
+    };
+    return { box: bar, end: width, bar: { height: HEIGHT, played } };
+  }
+  const tempo = globalThis.tracklisterTempoChart({
+    el, prefs, waveform,
+    color: '#ff0033',
+    timeLabel: {
+      style: `padding: 8px 16px; border-radius: 18px; background: rgba(0,0,0,.3); color: #eee; text-shadow: 0 0 2px #000;
+        font: 500 12.98px/15px "YouTube Noto", Roboto, Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased;`,
+      place: timeInTooltip,
+    },
+  });
 
   // ----------------------------------------------------------------- the panel
 
@@ -364,6 +428,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, wordsOf, saved }) => {
     recordingOf,
     seek,
     position,
+    tempo: { ...tempo, heading: 'Player', loudness: true },
     STYLE,
     layOut,
     listeningNote: ' YouTube sometimes takes a while to start.',

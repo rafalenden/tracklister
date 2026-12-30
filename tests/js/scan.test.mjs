@@ -50,8 +50,8 @@ async function setup({ identify = async () => song(), app = async () => ({ ok: t
   });
   const drawn = []; // up to where the line went, and the samples of it
   api.site.tempo = {
-    show: (course, duration, until = Infinity) => {
-      panel.tempo = { course, duration, until };
+    show: (course, duration, until = Infinity, levels) => {
+      panel.tempo = { course, duration, until, levels: levels && [...levels] };
       drawn.push(course.map((x) => x.time).filter((time) => time < until));
     },
     settle() {},
@@ -270,6 +270,56 @@ describe('scanning', () => {
         });
         await stuck.api.scan(track);
         assert.equal(stuck.drawn.at(-1)?.length, 20);
+      });
+    });
+
+    describe('over a waveform that is made of how loud the set is', () => {
+      const visit = async (identify, stored) => {
+        const s = await setup({ stored: stored && { [KEY]: stored }, identify });
+        s.api.site.tempo.loudness = true;
+        await s.api.scan(track);
+        await new Promise((r) => setTimeout(r, 50));
+        return s;
+      };
+      // Six numbers for the 12 seconds of a slice, each how many minutes into the set that is.
+      const answer = async (msg) => ({ ...faster(msg), bpm: 126, ...(msg.levels && { levels: Array(6).fill(Math.floor(at(msg) / 60)) }) });
+      const samples = Array.from({ length: 40 }, (_, i) => ({ time: 10 + 30 * i, match: { ...song().match, matchOffset: 30 * i }, bpm: 124 }));
+
+      test('which is asked for with the samples, and saved', async () => {
+        const s = await visit(async (msg) => (at(msg) < 600 || msg.tempos ? answer(msg) : { ok: true, levels: msg.levels && Array(6).fill(9) }));
+        assert.ok(s.sent.every((m) => (m.tempos ? !m.levels : m.levels === 2)));
+        assert.ok(!s.sent.some((m) => m.measure), 'nothing is asked about twice for it');
+        const { levels } = s.storage.data[KEY];
+        assert.equal(levels.length, 600);
+        assert.deepEqual(levels.slice(0, 25), [...Array(5).fill(null), ...Array(6).fill(0), ...Array(9).fill(null), ...Array(5).fill(0)]);
+        assert.equal(levels[155], 5);
+        assert.deepEqual(s.panel.tempo.levels, levels);
+      });
+
+      test('which is measured for a scan saved without it, once, and leaves the tempo as it is', async () => {
+        const s = await visit(answer, { v: 6, complete: true, samples });
+        assert.ok(s.sent.length === 40 && s.sent.every((m) => m.measure && m.levels === 2));
+        assert.equal(s.drawn[0].length, 40, 'the line is there from the beginning');
+        assert.ok(s.storage.data[KEY].samples.every((x) => x.bpm === 124));
+        assert.equal(s.panel.tempo.levels[155], 5);
+        const again = await visit(answer, s.storage.data[KEY]);
+        assert.equal(again.sent.length, 0);
+        assert.equal(again.panel.tempo.levels[155], 5);
+      });
+
+      test('and is left out where the app does not tell that yet', async () => {
+        const old = async (msg) => ({ ...faster(msg), bpm: 126 });
+        const s = await visit(old, { v: 6, complete: true, samples });
+        assert.ok(s.sent.length <= 6, `it is not asked for everywhere: ${s.sent.length}`);
+        assert.equal(s.storage.data[KEY].levels, null);
+        assert.equal((await visit(old, s.storage.data[KEY])).sent.length, 0);
+      });
+
+      test('but not on pages that have a waveform', async () => {
+        const s = await setup({ identify: answer });
+        await s.api.scan(track);
+        assert.ok(!s.sent.some((m) => 'levels' in m));
+        assert.ok(!('levels' in s.storage.data[KEY]));
       });
     });
 
