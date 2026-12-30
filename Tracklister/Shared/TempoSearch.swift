@@ -7,7 +7,6 @@
 //  again at several corrected tempos.
 //
 
-import Accelerate
 import AVFoundation
 import Foundation
 
@@ -113,10 +112,17 @@ nonisolated enum TempoSearch {
         let alpha = sin(w) / 2.0.squareRoot()
         let a0 = 1 + alpha, a1 = -2 * cos(w) / a0, a2 = (1 - alpha) / a0
         let b0 = (highPass ? 1 + cos(w) : 1 - cos(w)) / 2 / a0, b1 = highPass ? -2 * b0 : 2 * b0
-        let twice = [b0, b1, b0, a1, a2, b0, b1, b0, a1, a2]
-        guard !samples.isEmpty, var biquad = vDSP.Biquad(coefficients: twice, channelCount: 1, sectionCount: 2, ofType: Double.self)
-        else { return samples }
-        return vDSP.doubleToFloat(biquad.apply(input: vDSP.floatToDouble(samples)))
+        var result = samples
+        for _ in 0..<2 {
+            var (x1, x2, y1, y2) = (0.0, 0.0, 0.0, 0.0)
+            for index in result.indices {
+                let x = Double(result[index])
+                let y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2
+                (x2, x1, y2, y1) = (x1, x, y1, y)
+                result[index] = Float(y)
+            }
+        }
+        return result
     }
 
     /// Wraps mono samples in the buffer type ShazamKit takes.

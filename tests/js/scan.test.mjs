@@ -56,8 +56,6 @@ async function setup({ identify = async () => song(), app = async () => ({ ok: t
     },
     settle() {},
   };
-  // Sets are measured for it once more, which is only wanted where it is tested.
-  delete api.site.bands;
   api.setCurrent(set);
   api.setClientId('client');
   return { api, panel, statuses, drawn, sent, storage, labels: () => panel.actions.map((a) => a.label), playlists: () => resolved };
@@ -315,26 +313,6 @@ describe('scanning', () => {
         assert.ok(s.sent.length <= 6, `it is not asked for everywhere: ${s.sent.length}`);
         assert.equal(s.storage.data[KEY].levels, null);
         assert.equal((await visit(old, s.storage.data[KEY])).sent.length, 0);
-      });
-
-      test('and with the lows, mids and highs apart for the waveform in place of the site\'s own', async () => {
-        const shown = [];
-        const scanned = async (stored) => {
-          const s = await setup({ stored, identify: async (msg) => ({ ...faster(msg), bpm: 126, levels: msg.bands && Array(6).fill([3, 2, 1]) }) });
-          s.api.site.bands = { show: (levels, seconds, outline) => shown.push([levels?.filter(Boolean).length, seconds, outline]), settle() {} };
-          await s.api.scan({ ...track, outline: [7] });
-          await new Promise((r) => setTimeout(r, 50));
-          return s;
-        };
-        const s = await scanned();
-        assert.ok(s.sent.every((m) => m.levels === 2 && m.bands === true));
-        assert.deepEqual(s.storage.data[KEY].levels[5], [3, 2, 1]);
-        assert.deepEqual([shown[0], shown.at(-1)], [[0, 1200, [7]], [240, 1200, [7]]]);
-        assert.ok(!s.panel.tempo.levels, 'the line does not draw them as well');
-        assert.equal((await scanned(s.storage.data)).sent.length, 0);
-        const before = await scanned({ [KEY]: { v: 6, complete: true, samples } });
-        assert.ok(before.sent.length === 40 && before.sent.every((m) => m.measure && m.bands), 'also of a scan from before');
-        assert.deepEqual(shown.at(-1), [240, 1200, [7]]);
       });
 
       test('but not on pages that have a waveform', async () => {

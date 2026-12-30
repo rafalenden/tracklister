@@ -81,14 +81,12 @@ describe('preferences', () => {
     assert.deepEqual(prefs.services.slice(0, 2), [{ id: 'Songlink', on: false }, { id: 'Tidal', on: true }]);
     assert.equal(prefs.services.filter((s) => s.id === 'Songlink').length, 1);
   });
-  for (const [name, key] of [['BPM line', 'tempoLine'], ['3Band waveform', 'bands']]) {
-    test(`the ${name} shows until it is switched off, also with settings from before it was there`, async () => {
-      const shownWith = async (prefs) => (await loadContent({ storage: fakeStorage(prefs && { prefs }) })).prefs[key];
-      assert.equal(await shownWith(), true);
-      assert.equal(await shownWith({ services: [], skipUncertain: true }), true);
-      assert.equal(await shownWith({ services: [], [key]: false }), false);
-    });
-  }
+  test('the BPM line shows until it is switched off, also with settings from before it was there', async () => {
+    const lineWith = async (prefs) => (await loadContent({ storage: fakeStorage(prefs && { prefs }) })).prefs.tempoLine;
+    assert.equal(await lineWith(), true);
+    assert.equal(await lineWith({ services: [], skipUncertain: true }), true);
+    assert.equal(await lineWith({ services: [], tempoLine: false }), false);
+  });
   test('only a color is taken for the color of the BPM line', async () => {
     const colorWith = async (tempoColor) => (await loadContent({ storage: fakeStorage({ prefs: { services: [], tempoColor } }) })).prefs.tempoColor;
     for (const color of ['#39ff14', 'rainbow']) assert.equal(await colorWith(color), color);

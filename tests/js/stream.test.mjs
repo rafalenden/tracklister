@@ -50,27 +50,6 @@ describe('page data', () => {
     assert.equal(clientIdFromPage([]), 'used');
     assert.equal(api.clientIdFromPage([]), null);
   });
-
-  test('a set comes with the heights of its waveform, if they can be had', async () => {
-    const asked = [];
-    const load = async (minutes, waveform) => {
-      const sound = { id: 1, kind: 'track', duration: minutes * 60_000, waveform_url: 'https://wave.sndcdn.com/a_m.json' };
-      const html = `<script>window.__sc_hydration = ${JSON.stringify([{ hydratable: 'sound', data: sound }])};</script>`;
-      const location = new URL('https://soundcloud.com/');
-      const { site } = await loadContent({
-        location,
-        fetch: async (url) => (asked.push(url), url === sound.waveform_url ? waveform() : response(html)),
-      });
-      location.pathname = '/user/track';
-      return (await site.loadTrack()).outline;
-    };
-    assert.deepEqual(await load(60, () => response({ samples: [3, 9] })), [3, 9]);
-    const failures = [() => response('', 404), () => response({}), () => response({ samples: [] }), () => Promise.reject(new Error('offline'))];
-    for (const waveform of failures) assert.equal(await load(60, waveform), null);
-    asked.length = 0;
-    assert.equal(await load(5, () => response({ samples: [3, 9] })), undefined);
-    assert.equal(asked.length, 1, 'a song has no use for it');
-  });
 });
 
 describe('choosing a stream', () => {

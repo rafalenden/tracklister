@@ -1,6 +1,5 @@
 // Where the panel goes on SoundCloud: over the cover of the track, see cover-panel.js. And
-// where the waveform is, for the chart of the tempo and the waveform that takes the place of
-// SoundCloud's own: see tempo-chart.js and band-waveform.js.
+// where the waveform is, for the chart of the tempo: see tempo-chart.js.
 'use strict';
 
 globalThis.tracklisterSoundCloudPanel = (shared) => {
@@ -108,17 +107,11 @@ globalThis.tracklisterSoundCloudPanel = (shared) => {
     const { left, width } = box?.getBoundingClientRect() ?? {};
     if (!width) return null;
     const bar = slider?.querySelector('svg g g > rect:last-child')?.getBoundingClientRect();
-    const end = bar ? bar.right - left : width;
-    // The bars have a reflection under them, with the comments on it. Those are drawn on their own,
-    // on the classic page in a canvas between the ones of the bars.
-    const scene = classic?.querySelector('.waveform__scene');
-    if (!classic) return { box, end, layer: box, before: slider.nextSibling, base: 0.5, hidden: ':has(> tracklister-bands) > [role="slider"] > *' };
-    return { box, end, layer: scene, before: scene?.querySelector('.waveformCommentsNode'), base: 0.7, hidden: ':has(> tracklister-bands) > canvas:first-child' };
+    return { box, end: bar ? bar.right - left : width };
   }
 
   return {
     ...globalThis.tracklisterCoverPanel({ ...shared, round: 10, pageStyle, look, viewBottom }),
     tempo: globalThis.tracklisterTempoChart({ el: shared.el, prefs: shared.prefs, waveform, color: '#ff5500' }),
-    bands: globalThis.tracklisterBandWaveform({ el: shared.el, prefs: shared.prefs, waveform }),
   };
 };

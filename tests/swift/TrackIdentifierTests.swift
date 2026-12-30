@@ -41,8 +41,6 @@ final class TrackIdentifierTests: XCTestCase {
         let levels = try XCTUnwrap(loud["levels"] as? [Int])
         XCTAssertEqual(levels.count, 3)
         for level in levels { XCTAssertEqual(Double(level), 354, accuracy: 15) } // half as high as it can be, over √2
-        let split = await TrackIdentifier.handle(["audio": audio, "measure": true, "levels": 2, "bands": true])
-        XCTAssertEqual((split["levels"] as? [[Int]])?.map(\.count), [3, 3, 3])
         // Less than three seconds are left after skipping four.
         for skip in [4, 1e300] {
             let short = await TrackIdentifier.handle(["audio": audio, "measure": true, "skip": skip])
@@ -55,23 +53,6 @@ final class TrackIdentifierTests: XCTestCase {
         let samples = [Float](repeating: 0, count: 2 * second) + [Float](repeating: -0.25, count: 2 * second) + [Float](repeating: 1, count: 100)
         XCTAssertEqual(TrackIdentifier.levels(of: samples, every: 2), [0, 250]) // what is left over is too short to tell
         XCTAssertEqual(TrackIdentifier.levels(of: [], every: 2), [])
-    }
-
-    func testBandsTellLowsMidsAndHighsApart() {
-        let second = Int(AudioReading.sampleRate)
-        func tone(_ pitch: Double) -> [Float] {
-            let step = 2 * Double.pi * pitch / AudioReading.sampleRate
-            return (0..<2 * second).map { Float(sin(step * Double($0)) / 2) }
-        }
-        let samples = tone(60) + tone(800) + tone(8000)
-        let bands = TrackIdentifier.bands(of: samples, every: 2)
-        XCTAssertEqual(bands.count, 3)
-        for (part, band) in bands.enumerated() {
-            for (index, level) in band.enumerated() {
-                if index == part { XCTAssertEqual(Double(level), 354, accuracy: 15) } else { XCTAssertLessThan(level, 25) }
-            }
-        }
-        XCTAssertEqual(TrackIdentifier.bands(of: [], every: 2), [])
     }
 
     func testUnreadableAudioInTheMessageIsAnError() async {

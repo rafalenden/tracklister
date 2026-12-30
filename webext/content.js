@@ -94,8 +94,7 @@
   //   leave(ui)               the page is being left (optional)
   //   loadTrack(alive)        the track on the page as { id, title, duration, description },
   //                           in milliseconds, or null if there is none. A live stream
-  //                           has { live: true } in place of a duration. With bands, a set also has
-  //                           outline: the heights of the site's own waveform, or null
+  //                           has { live: true } in place of a duration
   //   openAudio(track)        its audio as { duration, segments: [{ start, duration }],
   //                           inOrder, snipped, slice(segIdx), whole() }
   //   waitingFor()            what the audio is waiting for, in a few words, when it is
@@ -113,8 +112,6 @@
   //                           course is as from tempoCourse, color is the one it has until the user
   //                           picks another, heading is over its settings in place of "Waveform", and
   //                           loudness is whether it needs levels, as the page has no waveform (optional)
-  //   bands                   the waveform that takes the place of the site's own: { show(levels,
-  //                           seconds, outline), settle(position) }, see band-waveform.js (optional)
   //   STYLE, layOut(panel)    the look and the place of the panel
   //   listeningNote           added to what the panel says before the first song (optional)
 
@@ -178,7 +175,6 @@
     seekTarget = null;
     site.leave?.(ui);
     site.tempo?.show([]);
-    site.bands?.show(null);
     const track = await site.loadTrack(alive);
     if (!alive()) return;
     if (track) start(track);
@@ -218,7 +214,6 @@
   setInterval(() => {
     ui.settle();
     site.tempo?.settle();
-    site.bands?.settle(current && site.position(current));
   }, 300);
   setInterval(showPlaying, 500);
 })();

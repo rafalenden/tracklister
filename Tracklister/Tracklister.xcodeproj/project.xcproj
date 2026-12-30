@@ -76,7 +76,6 @@
             { "path": "../../webext/manifest.json", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/tempo.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/tempo-chart.js", "target-membership": [ "Tracklister Extension/resources" ] },
-            { "path": "../../webext/band-waveform.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/tracklist.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/panel.js", "target-membership": [ "Tracklister Extension/resources" ] },
             { "path": "../../webext/icons.js", "target-membership": [ "Tracklister Extension/resources" ] },
