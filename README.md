@@ -31,7 +31,7 @@ The list is next to the video. YouTube shows no waveform, so Tracklister draws o
 
 The list is over the cover, as on SoundCloud. Point at it to open it, or click its corner to turn it over and see the cover.
 
-![A Mixcloud show with the tracklist over its cover and the BPM line over its waveform, at 125 BPM where it is pointed at](docs/mixcloud.webp)
+![A Mixcloud show with the tracklist over its cover and the BPM line over its waveform. The line rises, drops and climbs again, to 146.5 BPM where the pointer is](docs/mixcloud.webp)
 
 ### Settings
 
