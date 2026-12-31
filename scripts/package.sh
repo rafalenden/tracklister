@@ -49,6 +49,8 @@ app=$work/Tracklister.app
 ditto "$work/Tracklister.xcarchive/Products/Applications/Tracklister.app" "$app"
 
 node scripts/embed.mjs "$app"
+# Sparkle's license asks for its notice to be in every copy.
+cp "$work/derived/SourcePackages/checkouts/Sparkle/LICENSE" "$app/Contents/Resources/Sparkle LICENSE.txt"
 
 # sign <bundle> <entitlements in the project> <profile>
 sign() {
