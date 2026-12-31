@@ -115,3 +115,7 @@ They need neither the internet nor a browser. GitHub runs them after a push as w
 ### Releases
 
 The version and the release notes come from the commit messages, which follow [Conventional Commits](https://www.conventionalcommits.org/). [RELEASING.md](RELEASING.md) says how to make a release, and [webext/PUBLISHING.md](webext/PUBLISHING.md) what the browsers' stores need.
+
+## License
+
+You may read the source code and use Tracklister for free, also for paid work as a DJ. You may not distribute it, change it, or make something new out of it. The terms are in [LICENSE.md](LICENSE.md): the [PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0), with a permission for commercial use of the released app and extensions.
