@@ -97,11 +97,12 @@ globalThis.tracklisterSoundCloudPanel = (shared) => {
 
   // The waveform of the track. Signed-in users have a slider there, up to the length of the
   // track in milliseconds, which tells it from others. Only whole bars fit into that, so the
-  // last one mostly ends before it does.
+  // last one mostly ends before it does. A playlist has the number of its tracks there until
+  // one of them is in the player.
   function waveform(seconds) {
     const doc = pageFrame()?.contentDocument ?? document;
     const lasts = (slider) => Math.abs(Number(slider.getAttribute('aria-valuemax')) / 1000 - seconds) < 2;
-    const classic = doc.querySelector('#content .fullHero__waveform .waveformWrapper');
+    const classic = doc.querySelector('#content .fullHero:not(.m-showTracksSummary) .fullHero__waveform .waveformWrapper');
     const slider = classic ? null : [...doc.querySelectorAll('main [role="slider"]')].find(lasts);
     const box = classic ?? slider?.parentElement;
     const { left, width } = box?.getBoundingClientRect() ?? {};

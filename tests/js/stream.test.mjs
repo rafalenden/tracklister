@@ -18,6 +18,112 @@ describe('track page detection', () => {
   for (const path of ['/', '/user', '/user/sets', '/user/sets/mix', '/discover/sets', '/you/library', '/user/track/recommended', '/a/b/s-c/d']) {
     test(`${path} is not a track`, () => assert.ok(!api.looksLikeTrackPath(path)));
   }
+  for (const path of ['/user/sets/mix', '/user/sets/mix/', '/user/sets/mix/s-secret']) {
+    test(`${path} is a playlist`, () => assert.ok(api.looksLikePlaylistPath(path)));
+  }
+  for (const path of ['/user/sets', '/user/track', '/discover/sets/mix', '/user/sets/mix/likes', '/user/sets/mix/s-secret/likes']) {
+    test(`${path} is not a playlist`, () => assert.ok(!api.looksLikePlaylistPath(path)));
+  }
+});
+
+describe('a playlist', () => {
+  const ORIGIN = 'https://soundcloud.com';
+  const PAGE = '/user/sets/mix';
+  const track = (name) => ({ kind: 'track', id: name, permalink_url: `${ORIGIN}/user/${name}`, duration: 3600e3 });
+  const pageWith = (hydratable, data) =>
+    `<script>window.__sc_hydration = ${JSON.stringify([{ hydratable: 'apiClient', data: { id: 'client' } }, ...(data ? [{ hydratable, data }] : [])])};</script>`;
+  const mix = { kind: 'playlist', tracks: [track('first'), track('second'), { id: 3, kind: 'track' }] };
+  const PUBLIC = {
+    [PAGE]: pageWith('playlist', mix),
+    ...Object.fromEntries(['first', 'second', 'third'].map((name) => [`/user/${name}`, pageWith('sound', track(name))])),
+  };
+
+  // The page of a playlist. `player.href` is the link to the track in the player.
+  const open = async ({ href = null, pages = PUBLIC, api = {}, cookie = '', path = PAGE } = {}) => {
+    const player = { href };
+    const asked = [];
+    const location = new URL(ORIGIN);
+    const { site } = await loadContent({
+      location,
+      document: {
+        cookie,
+        querySelector: (s) => (s === '.playbackSoundBadge__titleLink' && player.href ? { getAttribute: () => player.href } : null),
+        querySelectorAll: () => [],
+      },
+      fetch: async (url, options) => {
+        const u = new URL(url);
+        if (u.hostname === 'soundcloud.com') return response(pages[u.pathname] ?? pageWith());
+        asked.push({ url: u, headers: options.headers });
+        const found = api[new URL(u.searchParams.get('url')).pathname];
+        return response(found ?? {}, found ? 200 : 404);
+      },
+    });
+    location.pathname = path; // only now, or start-up would load it too
+    return { site, player, asked };
+  };
+
+  test('starts with its first track', async () => {
+    const { site, asked } = await open();
+    assert.equal((await site.loadTrack()).id, 'first');
+    assert.equal(asked.length, 0);
+  });
+  test('has the track that the player has from it', async () => {
+    const { site } = await open({ href: '/user/third?in=user/sets/mix' });
+    assert.equal((await site.loadTrack()).id, 'third');
+  });
+  test('ignores what the player has from elsewhere', async () => {
+    for (const href of ['/user/third', '/user/third?in=user/sets/other']) {
+      const { site } = await open({ href });
+      assert.equal((await site.loadTrack()).id, 'first');
+    }
+  });
+  test('is another page once another of its tracks plays, and only then', async () => {
+    const { site, player } = await open();
+    const start = site.pageKey();
+    await site.loadTrack();
+    assert.equal(site.pageKey(), start);
+    player.href = '/user/first?in=user/sets/mix'; // as after a jump to one of its songs
+    assert.equal(site.pageKey(), start);
+    player.href = '/user/second?in=user/sets/mix';
+    const next = site.pageKey();
+    assert.notEqual(next, start);
+    assert.equal((await site.loadTrack()).id, 'second');
+    assert.equal(site.pageKey(), next);
+    player.href = '/other/song'; // the player went on to something else
+    assert.equal(site.pageKey(), next);
+    player.href = '/user/first?in=user/sets/mix';
+    assert.ok(![start, next].includes(site.pageKey()));
+  });
+  test('notices a track that began while it was loading', async () => {
+    const { site, player } = await open();
+    const start = site.pageKey();
+    const loading = site.loadTrack();
+    player.href = '/user/second?in=user/sets/mix';
+    assert.equal(site.pageKey(), start);
+    assert.equal((await loading).id, 'first');
+    assert.notEqual(site.pageKey(), start);
+    assert.equal((await site.loadTrack()).id, 'second');
+  });
+  test('that is private is looked up as the user who is signed in', async () => {
+    const { site, asked } = await open({ pages: {}, api: { [PAGE]: mix }, cookie: 'oauth_token=me' });
+    assert.equal((await site.loadTrack()).id, 'first');
+    assert.equal(asked[0].url.searchParams.get('client_id'), 'client');
+    assert.deepEqual(asked[0].headers, { Authorization: 'OAuth me' });
+  });
+  test('keeps its secret token', async () => {
+    const path = `${PAGE}/s-secret`;
+    const { site } = await open({ path, pages: {}, api: { [path]: mix, '/user/second': track('second') }, href: '/user/second?in=user/sets/mix/s-secret' });
+    assert.equal((await site.loadTrack()).id, 'second');
+  });
+  test('that is empty or cannot be seen has no track', async () => {
+    assert.equal(await (await open({ pages: { [PAGE]: pageWith('playlist', { kind: 'playlist', tracks: [] }) } })).site.loadTrack(), null);
+    const { site, player } = await open({ pages: { '/user/second': PUBLIC['/user/second'] } });
+    const start = site.pageKey();
+    assert.equal(await site.loadTrack(), null);
+    player.href = '/user/second?in=user/sets/mix';
+    assert.notEqual(site.pageKey(), start);
+    assert.equal((await site.loadTrack()).id, 'second');
+  });
 });
 
 describe('page data', () => {

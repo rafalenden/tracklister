@@ -91,7 +91,8 @@
   // ------------------------------------------------------------- the site
   // What differs from one site to the other is in soundcloud.js, youtube.js and
   // mixcloud.js. The manifest has the one for the page run before this script. It has:
-  //   pageKey()               tells one page from another, whatever else is in its address
+  //   pageKey()               tells one page from another, whatever else is in its address,
+  //                           and on a playlist one track from another
   //   leave(ui)               the page is being left (optional)
   //   loadTrack(alive)        the track on the page as { id, title, duration, description },
   //                           in milliseconds, or null if there is none. A live stream

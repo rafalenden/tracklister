@@ -29,6 +29,14 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     return parts.length === 2 || parts[2].startsWith('s-');
   };
 
+  // "/user/sets/playlist", with the secret token that a shared private one has at the end.
+  const looksLikePlaylistPath = (pathname) => {
+    const parts = pathname.split('/').filter(Boolean);
+    if (parts.length < 3 || parts.length > 4) return false;
+    if (RESERVED.has(parts[0]) || parts[1] !== 'sets') return false;
+    return parts.length === 3 || parts[3].startsWith('s-');
+  };
+
   async function loadHydration(url) {
     const res = await fetch(url, { credentials: 'include' });
     if (!res.ok) throw new Error(`Could not load the track page (HTTP ${res.status})`);
@@ -54,17 +62,81 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     return null;
   }
 
-  async function loadTrack() {
-    if (!looksLikeTrackPath(location.pathname)) return null;
+  // What the page at this path is about: a 'sound' or a 'playlist'.
+  async function loadPage(pathname, hydratable) {
     let hydration;
     try {
-      hydration = await loadHydration(location.origin + location.pathname);
+      hydration = await loadHydration(location.origin + pathname);
     } catch {
       hydration = [];
     }
-    const track = hydration.find((h) => h.hydratable === 'sound')?.data;
-    if (!track || track.kind !== 'track') return null;
-    clientId = clientIdFromPage(hydration);
+    const data = hydration.find((h) => h.hydratable === hydratable)?.data;
+    return { data, clientId: clientIdFromPage(hydration) };
+  }
+
+  // The same from SoundCloud's API, which also knows what only this user can see.
+  async function resolvePage(pathname, clientId) {
+    const u = new URL('https://api-v2.soundcloud.com/resolve');
+    u.searchParams.set('url', location.origin + pathname);
+    u.searchParams.set('client_id', clientId);
+    const res = await fetch(u, { headers: signedIn() });
+    return res.ok ? res.json() : null;
+  }
+
+  async function loadTrack() {
+    if (looksLikePlaylistPath(location.pathname)) return loadFromPlaylist();
+    if (!looksLikeTrackPath(location.pathname)) return null;
+    const page = await loadPage(location.pathname, 'sound');
+    if (page.data?.kind !== 'track') return null;
+    clientId = page.clientId;
+    return page.data;
+  }
+
+  // ------------------------------------------------------------- a playlist
+  // The page of a playlist shows the cover and the waveform of the track in it that the
+  // player holds, so that is the one listened to. Before there is one it is the first,
+  // which is what the page's play button starts.
+
+  // The path of that track, if the player has it from the playlist on this page. Its link
+  // ends in "?in=user/sets/playlist" then.
+  function playedFromHere() {
+    const href = document.querySelector('.playbackSoundBadge__titleLink')?.getAttribute('href');
+    if (!href) return null;
+    const link = new URL(href, location.origin);
+    const from = trackPath(link.searchParams.get('in') ?? '', 3);
+    return from === trackPath(location.pathname, 3) ? link.pathname : null;
+  }
+
+  // The playlist on the page, which of its tracks was taken last (undefined until it is
+  // known), and how often another one has been since: that makes it a different page.
+  let playlist = {};
+  function playlistOnPage() {
+    if (playlist.page !== location.pathname) playlist = { page: location.pathname, taken: undefined, turn: 0 };
+    return playlist;
+  }
+
+  function pageKey() {
+    if (!looksLikePlaylistPath(location.pathname)) return location.pathname;
+    const here = playlistOnPage();
+    const played = playedFromHere();
+    if (played && here.taken !== undefined && here.taken !== trackPath(played)) {
+      here.taken = trackPath(played);
+      here.turn += 1;
+    }
+    return `${here.page} ${here.turn}`;
+  }
+
+  async function loadFromPlaylist() {
+    const here = playlistOnPage();
+    const played = playedFromHere();
+    if (played) here.taken = trackPath(played);
+    const [path, hydratable] = played ? [played, 'sound'] : [here.page, 'playlist'];
+    const page = await loadPage(path, hydratable);
+    const data = page.data ?? (page.clientId && (await resolvePage(path, page.clientId).catch(() => null)));
+    const track = played ? data : data?.tracks?.[0];
+    if (!played) here.taken = trackPath(track?.permalink_url ?? '');
+    if (track?.kind !== 'track') return null;
+    clientId = page.clientId;
     return track;
   }
 
@@ -73,6 +145,12 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
   const getCookie = (name) => {
     const hit = document.cookie.split('; ').find((c) => c.startsWith(name + '='));
     return hit ? decodeURIComponent(hit.slice(name.length + 1)) : null;
+  };
+
+  // For requests to SoundCloud's API in the name of the user, if they are signed in.
+  const signedIn = () => {
+    const token = getCookie('oauth_token');
+    return token ? { Authorization: `OAuth ${token}` } : {};
   };
 
   // Note 'audio/mpegurl' (the adaptive abr_sq preset) is not MP3.
@@ -125,10 +203,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
     const u = new URL(tr.url);
     u.searchParams.set('client_id', clientId);
     if (track.track_authorization) u.searchParams.set('track_authorization', track.track_authorization);
-    const headers = {};
-    const token = getCookie('oauth_token');
-    if (token) headers.Authorization = `OAuth ${token}`;
-    const res = await fetch(u, { headers });
+    const res = await fetch(u, { headers: signedIn() });
     if (!res.ok) throw new Error(`SoundCloud refused the stream request (HTTP ${res.status})`);
     let playlistUrl = (await res.json()).url;
     for (let hop = 0; hop < 2; hop++) {
@@ -200,11 +275,12 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
   const playerDuration = () => clock('.playbackTimeline__duration');
   const isPlaying = () => !!document.querySelector('.playControls__play.playing');
   // "/user/track" of a link, ignoring the host, query, case, a trailing slash
-  // and the secret token private tracks carry as a third segment.
-  const trackPath = (href) => {
+  // and the secret token private tracks carry as a third segment. That of a
+  // playlist has one part more.
+  const trackPath = (href, parts = 2) => {
     try {
       const path = decodeURIComponent(new URL(href, location.origin).pathname);
-      return path.toLowerCase().split('/').filter(Boolean).slice(0, 2).join('/');
+      return path.toLowerCase().split('/').filter(Boolean).slice(0, parts).join('/');
     } catch {
       return '';
     }
@@ -436,6 +512,8 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
   const SKIP = 'a, button, input, textarea, select, script, style, [contenteditable], .playControls, tracklister-panel';
 
   function linkifyTimestamps(track, jump) {
+    // The text on the page of a playlist is about no track in particular.
+    if (looksLikePlaylistPath(location.pathname)) return;
     const scope = document.querySelector('#content') ?? document.body;
     if (!scope) return;
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
@@ -479,7 +557,7 @@ globalThis.tracklisterSite = ({ CFG, sleep, el, icon, NOTE, prefs, savePrefs, wo
   }
 
   return {
-    pageKey: () => location.pathname,
+    pageKey,
     loadTrack,
     openAudio,
     findUploads,

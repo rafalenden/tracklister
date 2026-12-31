@@ -24,7 +24,7 @@ export function fakeStorage(initial = {}) {
 // The functions that the tests call, by the script that has them.
 const EXPORTS = {
   'soundcloud.js': [
-    'looksLikeTrackPath', 'getCookie', 'loadHydration', 'clientIdFromPage', 'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'sliceFor',
+    'looksLikeTrackPath', 'looksLikePlaylistPath', 'getCookie', 'loadHydration', 'clientIdFromPage', 'pickTranscoding', 'parsePlaylist', 'resolvePlaylist', 'sliceFor',
     'trackPath', 'samePath', 'isLoadedInPlayer', 'playerPosition', 'heroButton', 'linkifyTimestamps', 'setClientId: (id) => (clientId = id)',
   ],
   'soundcloud-panel.js': ['pageCover', 'standInPlace', 'waveform'],
