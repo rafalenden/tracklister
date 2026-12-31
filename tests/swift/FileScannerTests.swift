@@ -138,12 +138,12 @@ final class FileScannerTests: XCTestCase {
     }
 
     func testDurationOfAudioFile() async throws {
-        let duration = try await FileScanner.duration(of: silence(seconds: 5))
+        let duration = try await FileScanner.duration(of: FileScanner.open(silence(seconds: 5)))
         XCTAssertEqual(duration, 5, accuracy: 0.05)
     }
 
     func testTooShortFileIsRefused() async throws {
-        let file = try silence(seconds: 1)
+        let file = try FileScanner.open(silence(seconds: 1))
         do {
             _ = try await FileScanner.duration(of: file)
             XCTFail("Expected an error")
@@ -151,6 +151,39 @@ final class FileScannerTests: XCTestCase {
             XCTAssertTrue(error.fatal)
             XCTAssertEqual(error.localizedDescription, "This file is too short to analyse.")
         }
+    }
+
+    func testPlacesInAFLACFileAreExact() async throws {
+        let file = try FileScanner.open(risingTone(seconds: 60))
+        let duration = try await FileScanner.duration(of: file)
+        XCTAssertEqual(duration, 60, accuracy: 0.1)
+        for place in [2.0, 18, 30, 42, 50, 55] {
+            let slice = try await FileScanner.decode(file, at: place, duration: 4)
+            let tone = TempoSearch.filter(slice, cutoff: 2000, highPass: false, sampleRate: AudioReading.sampleRate)
+            let waves = zip(tone, tone.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+            // The waves of the whole slice give the pitch in the middle of it.
+            XCTAssertEqual((Double(waves) / 4 - 300) / 10 - 2, place, accuracy: 0.1)
+        }
+    }
+
+    /// A tone that rises by 10 Hz every second, from 300 Hz on, so its pitch tells the place. The first
+    /// and the last quarter have noise as well, which takes up far more of a FLAC file than the tone.
+    private func risingTone(seconds: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).flac")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let rate = AudioReading.sampleRate
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+        ])
+        for second in 0..<seconds {
+            let noise: Float = (seconds / 4..<seconds * 3 / 4).contains(second) ? 0 : 0.05
+            let samples = (0..<Int(rate)).map { index in
+                let time = Double(second) + Double(index) / rate
+                return 0.5 * Float(sin(2 * .pi * (300 * time + 5 * time * time))) + Float.random(in: -noise...noise)
+            }
+            try file.write(from: XCTUnwrap(TempoSearch.buffer(samples, sampleRate: rate)))
+        }
+        return url
     }
 
     private func silence(seconds: Double) throws -> URL {

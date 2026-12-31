@@ -7,6 +7,7 @@
 //  the rules that make a tracklist of the answers, are in FileScanner.swift.
 //
 
+import AVFoundation
 import Foundation
 import Observation
 
@@ -169,11 +170,11 @@ final class FileScan {
 
 extension FileScan.Requests {
     /// About an audio file, with the real Shazam.
-    nonisolated init(url: URL) {
+    nonisolated init(file: AVURLAsset) {
         self.init(
-            duration: { try await FileScanner.duration(of: url) },
-            identify: { try await FileScanner.identify(url: url, at: $0) },
-            identifyAtOtherTempos: { try await FileScanner.identifyAtOtherTempos(url: url, at: $0) },
-            findStart: { try await FileScanner.findStart(of: $0, url: url) })
+            duration: { try await FileScanner.duration(of: file) },
+            identify: { try await FileScanner.identify(in: file, at: $0) },
+            identifyAtOtherTempos: { try await FileScanner.identifyAtOtherTempos(in: file, at: $0) },
+            findStart: { try await FileScanner.findStart(of: $0, in: file) })
     }
 }

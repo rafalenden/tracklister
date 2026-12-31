@@ -50,6 +50,8 @@ private struct NowPlaying: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        // Not ready before the file has been read.
+                        .opacity(model.player.canPlay ? 1 : 0)
                 }
             }
             .contentShape(Rectangle())

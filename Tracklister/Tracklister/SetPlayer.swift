@@ -34,10 +34,10 @@ final class SetPlayer {
     /// still reports the old place.
     @ObservationIgnored private var seekTarget: Double?
 
-    func load(_ url: URL) {
+    /// Takes the asset that the scanner reads, so that both count time alike.
+    func load(_ file: AVURLAsset) {
         unload()
-        // The same asset the scanner reads, so that both count time alike.
-        let item = AVPlayerItem(url: url)
+        let item = AVPlayerItem(asset: file)
         let player = AVPlayer(playerItem: item)
         self.player = player
 

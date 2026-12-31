@@ -45,10 +45,11 @@ final class ScanModel {
         // player needs the file for as long as it is loaded.
         let previous = scopedURL
         scopedURL = url.startAccessingSecurityScopedResource() ? url : nil
-        player.load(url)
+        let file = FileScanner.open(url)
+        player.load(file)
         previous?.stopAccessingSecurityScopedResource()
         fileName = url.lastPathComponent
-        scan.start(.init(url: url))
+        scan.start(.init(file: file))
     }
 
     func stop() {

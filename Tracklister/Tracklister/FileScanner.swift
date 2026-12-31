@@ -10,6 +10,7 @@
 import AVFoundation
 import Foundation
 import ShazamKit
+import UniformTypeIdentifiers
 
 /// One slice of the file that Shazam recognised.
 nonisolated struct SampleMatch: Sendable {
@@ -82,14 +83,36 @@ nonisolated enum FileScanner {
     /// Seconds a song may play underneath another before Shazam names it.
     static let blend = 150.0
 
+    /// Opens a file for the scan and the player. They share it, so that both count time alike.
+    ///
+    /// By default AVFoundation guesses from the size where a time is in FLAC, in MP3 with a changing
+    /// bit rate and in other audio without an index, and can be minutes off. To know it, it goes
+    /// through the whole file, once for each asset, and in a damaged one only as far as the damage.
+    /// A video is right as it is, and may be too large.
+    static func open(_ url: URL) -> AVURLAsset {
+        if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true { return AVURLAsset(url: url) }
+        Task.detached { await readAhead(url) }
+        return AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    }
+
+    /// Brings a file without an index into memory. AVFoundation goes through it in small steps, which
+    /// takes several seconds for a long set on the disk and next to nothing for one in memory.
+    private static func readAhead(_ url: URL) async {
+        guard let hasIndex = try? await AVURLAsset(url: url).load(.providesPreciseDurationAndTiming), !hasIndex,
+              let stream = InputStream(url: url) else { return }
+        stream.open()
+        defer { stream.close() }
+        var part = [UInt8](repeating: 0, count: 1 << 20)
+        while stream.read(&part, maxLength: part.count) > 0 {}
+    }
+
     /// Length of the file's audio in seconds.
     @concurrent
-    static func duration(of url: URL) async throws -> Double {
-        let asset = AVURLAsset(url: url)
-        guard try await !asset.loadTracks(withMediaType: .audio).isEmpty else {
+    static func duration(of file: AVURLAsset) async throws -> Double {
+        guard try await !file.loadTracks(withMediaType: .audio).isEmpty else {
             throw ScanError(message: "This file has no audio that can be read.", fatal: true)
         }
-        let seconds = try await asset.load(.duration).seconds
+        let seconds = try await file.load(.duration).seconds
         guard seconds.isFinite, seconds > 3 else {
             throw ScanError(message: "This file is too short to analyse.", fatal: true)
         }
@@ -116,8 +139,8 @@ nonisolated enum FileScanner {
 
     /// Decodes the slice starting at `time` and asks Shazam what it is.
     @concurrent
-    static func identify(url: URL, at time: Double) async throws -> SampleMatch? {
-        let samples = try await decode(url: url, at: time, duration: window)
+    static func identify(in file: AVURLAsset, at time: Double) async throws -> SampleMatch? {
+        let samples = try await decode(file, at: time, duration: window)
         var match = try await shazam(samples, time: time)
         if match != nil { match?.bpm = BeatTempo.measure(samples, sampleRate: AudioReading.sampleRate) }
         return match
@@ -126,8 +149,8 @@ nonisolated enum FileScanner {
     /// Second look at a slice that was not recognised as it is: asks again
     /// with the tempo corrected.
     @concurrent
-    static func identifyAtOtherTempos(url: URL, at time: Double) async throws -> SampleMatch? {
-        let samples = try await decode(url: url, at: time, duration: TempoSearch.sourceLength(for: window))
+    static func identifyAtOtherTempos(in file: AVURLAsset, at time: Double) async throws -> SampleMatch? {
+        let samples = try await decode(file, at: time, duration: TempoSearch.sourceLength(for: window))
         guard let found = try await Shazam.atOtherTempos(samples, window: window) else { return nil }
         var match = sampleMatch(found.match, time: time)
         match.weak = !found.confirmed
@@ -151,12 +174,11 @@ nonisolated enum FileScanner {
             genres: item.genres)
     }
 
-    private static func decode(url: URL, at time: Double, duration: Double) async throws -> [Float] {
-        let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+    static func decode(_ file: AVURLAsset, at time: Double, duration: Double) async throws -> [Float] {
+        guard let track = try await file.loadTracks(withMediaType: .audio).first else {
             throw ScanError(message: "This file has no audio that can be read.", fatal: true)
         }
-        return try await AudioReading.samples(of: track, in: asset, from: time, duration: duration)
+        return try await AudioReading.samples(of: track, in: file, from: time, duration: duration)
     }
 
     /// Two samples of a song that is really playing move through it in step
@@ -228,10 +250,10 @@ nonisolated enum FileScanner {
 
     /// The earliest place `song` is heard underneath the one before it.
     @concurrent
-    static func findStart(of song: LateSong, url: URL) async throws -> SampleMatch? {
+    static func findStart(of song: LateSong, in file: AVURLAsset) async throws -> SampleMatch? {
         for time in song.times {
             do {
-                if let match = try await listen(for: song, url: url, at: time) { return match }
+                if let match = try await listen(for: song, in: file, at: time) { return match }
             } catch let error as ScanError where !error.fatal {
                 continue
             }
@@ -241,9 +263,9 @@ nonisolated enum FileScanner {
 
     /// Asks Shazam about the slice at `time` with the louder song held back.
     @concurrent
-    private static func listen(for song: LateSong, url: URL, at time: Double) async throws -> SampleMatch? {
+    private static func listen(for song: LateSong, in file: AVURLAsset, at time: Double) async throws -> SampleMatch? {
         let length = window * max(1, 1 / song.speed) + 0.5
-        let samples = try await decode(url: url, at: time, duration: length)
+        let samples = try await decode(file, at: time, duration: length)
         for variant in try TempoSearch.variants(samples, speed: song.speed, sampleRate: AudioReading.sampleRate, seconds: window) {
             try Task.checkCancellation()
             guard let match = try await shazam(variant, time: time), match.songKey == song.sample.songKey,
