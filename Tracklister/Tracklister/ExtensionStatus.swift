@@ -19,8 +19,26 @@ nonisolated enum ExtensionStatus: Equatable, Sendable {
     case checking
     /// The browser is closed. It was last seen to be on then, if ever.
     case closed(lastOn: Date?)
+    /// This Safari is too old for the extension, and does not even list it.
+    case outdated
     /// Safari gave no answer.
     case unknown
+}
+
+/// Safari takes extensions from outside the App Store only since 18.4. macOS 14 came with Safari 17,
+/// and keeps it until the user updates Safari itself.
+nonisolated enum SafariVersion {
+    static let needed = "18.4"
+
+    static func isTooOld(_ version: String) -> Bool {
+        version.compare(needed, options: .numeric) == .orderedAscending
+    }
+
+    /// Read anew each time, unlike from a `Bundle`, as Safari may be updated while the app is open.
+    static func isTooOld(at app: URL) -> Bool {
+        let info = CFBundleCopyInfoDictionaryInDirectory(app as CFURL) as? [String: Any]
+        return (info?["CFBundleShortVersionString"] as? String).map { isTooOld($0) } ?? false
+    }
 }
 
 #if BROWSER_SUPPORT

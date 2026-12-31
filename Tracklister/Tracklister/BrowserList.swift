@@ -44,7 +44,11 @@ struct ListedBrowser: Identifiable {
                     continuation.resume(returning: state?.isEnabled)
                 }
             }
-            if let isOn { return isOn ? .on : .off }
+            if isOn == true { return .on }
+            #if BROWSER_SUPPORT
+            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: safari), SafariVersion.isTooOld(at: app) { return .outdated }
+            #endif
+            if isOn == false { return .off }
             if attempt < 5 { try? await Task.sleep(for: .milliseconds(300)) }
         }
         return .unknown
@@ -79,10 +83,12 @@ struct ListedBrowser: Identifiable {
         }.value
     }
 
-    /// Shows the extension in Safari's settings. The sandbox does not let the app open that page
-    /// in other browsers, so they only come to the front.
+    /// Shows the extension in Safari's settings, or where to update a Safari that is too old. The
+    /// sandbox does not let the app open that page in other browsers, so they only come to the front.
     func open() {
-        if isSafari {
+        if status == .outdated {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension")!)
+        } else if isSafari {
             SFSafariApplication.showPreferencesForExtension(withIdentifier: extensionBundleIdentifier) { _ in }
         } else {
             NSWorkspace.shared.openApplication(at: app, configuration: .init())
@@ -150,8 +156,9 @@ struct BrowserRow: View {
                 Button("Install…") { onInstall(browser) }
                     .accessibilityLabel("Install the extension in \(browser.name)")
             } else {
-                Button(browser.isSafari ? "Settings…" : "Open") { browser.open() }
-                    .accessibilityLabel(browser.isSafari ? "Safari extension settings" : "Open \(browser.name)")
+                let isOutdated = browser.status == .outdated
+                Button(isOutdated ? "Update…" : browser.isSafari ? "Settings…" : "Open") { browser.open() }
+                    .accessibilityLabel(isOutdated ? "Update \(browser.name)" : browser.isSafari ? "Safari extension settings" : "Open \(browser.name)")
             }
         }
     }
@@ -163,6 +170,7 @@ struct BrowserRow: View {
         case .checking: "Checking…"
         case .closed(nil): "Open it to check"
         case .closed(let lastOn?): "Last on \(lastOn.formatted(.relative(presentation: .named)))"
+        case .outdated: "Needs Safari \(SafariVersion.needed) or later"
         case .unknown: "Could not be checked"
         }
     }
@@ -170,7 +178,7 @@ struct BrowserRow: View {
     private var color: Color {
         switch browser.status {
         case .on: .green
-        case .off: .orange
+        case .off, .outdated: .orange
         case .checking, .closed, .unknown: .secondary.opacity(0.5)
         }
     }

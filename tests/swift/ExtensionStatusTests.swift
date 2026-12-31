@@ -8,6 +8,29 @@ private final class SettingsInMemory: UserDefaults {
     override func set(_ value: Any?, forKey key: String) { values[key] = value }
 }
 
+final class SafariVersionTests: XCTestCase {
+
+    func testSafariIsTooOldBefore18Point4() {
+        for version in ["17.6", "18", "18.3.1", "9.1"] { XCTAssertTrue(SafariVersion.isTooOld(version), version) }
+        for version in ["18.4", "18.4.1", "18.10", "26.0", "27.0.1"] { XCTAssertFalse(SafariVersion.isTooOld(version), version) }
+    }
+
+    func testTheVersionIsReadAnewAfterAnUpdate() throws {
+        let app = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).app")
+        defer { try? FileManager.default.removeItem(at: app) }
+        // Without a version nobody is told to update.
+        XCTAssertFalse(SafariVersion.isTooOld(at: app))
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+        func install(_ version: String) throws {
+            try PropertyListEncoder().encode(["CFBundleShortVersionString": version]).write(to: app.appending(path: "Contents/Info.plist"))
+        }
+        try install("17.6")
+        XCTAssertTrue(SafariVersion.isTooOld(at: app))
+        try install("18.6")
+        XCTAssertFalse(SafariVersion.isTooOld(at: app))
+    }
+}
+
 final class ExtensionStatusTests: XCTestCase {
 
     private let reports = ExtensionReports(store: SettingsInMemory())

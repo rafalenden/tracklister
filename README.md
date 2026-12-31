@@ -71,7 +71,7 @@ You need a Mac with macOS 14 or later, also for the extension: the app is what r
 1. Download [Tracklister.zip](https://github.com/rafalenden/tracklister/releases/latest/download/Tracklister.zip), or [build the app](#development) yourself.
 2. Move Tracklister to your Applications folder and open it once. It connects itself with the browsers on your Mac.
 3. Add the extension to your browser:
-   - **Safari** – it comes with the app. Turn it on in Safari > Settings > Extensions, and allow it on the three sites.
+   - **Safari 18.4 or later** – it comes with the app. Turn it on in Safari > Settings > Extensions, and allow it on the three sites. If it is not in that list, Safari is probably older, as on many Macs with macOS 14. You can update Safari without macOS: open System Settings > General > Software Update and look under **More info…**.
    - **Chrome, Edge, Brave, Arc, Vivaldi, Opera, and Firefox 140 or later** – the extension is in the app. Click **Install…** next to the browser in the app's list, which shows the steps.
 4. Reload the pages that were open already.
 
