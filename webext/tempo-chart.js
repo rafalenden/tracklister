@@ -20,8 +20,9 @@
 
 globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16, 0.5], timeLabel }) => {
   const SMALLEST = 6; // BPM from top to bottom at least, or a steady set would look wild
-  const GAP = 5 * 60; // seconds without a beat that the line is not drawn across
-  const STEP = 30; // seconds between the points of the line in an intro or outro without a beat
+  const GAP = 5 * 60; // seconds without a beat that the line is always drawn across
+  const STEP = 30; // seconds between the points of the line in a longer part without a beat
+  const SAME = 0.25; // BPM, a smaller difference is one of measuring
   // The bars that are drawn here are low, and it would hide their tops there. So it is at the very
   // bottom of them where the set is slowest, and goes up to here.
   const HIGHEST = 0.42;
@@ -114,7 +115,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
   const parts = {};
 
   // Whole numbers, unless it was clearly set to something in between: 133.5.
-  const write = (bpm) => (Math.abs(bpm - Math.round(bpm)) < 0.25 ? String(Math.round(bpm)) : bpm.toFixed(1));
+  const write = (bpm) => (Math.abs(bpm - Math.round(bpm)) < SAME ? String(Math.round(bpm)) : bpm.toFixed(1));
 
   const put = (node, x, y) => {
     node.style.left = `${x.toFixed(1)}px`;
@@ -362,34 +363,62 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     if ((rising() || growing()) && !frame) frame = requestAnimationFrame((at) => move(at));
   }
 
-  // Shows a course as tempoCourse in tracklist.js gives it, of a set of `seconds`, but only what is
-  // before `until`. An intro without a beat has the tempo of the beat after it if that goes on for
-  // longer than the intro, and an outro that of the one before it. So the line reaches both ends of
-  // the set, unless most of what is there has no beat: a tempo that is heard for some minutes of an
-  // hour of drones is not that of the hour.
-  // `loudness` is for a waveform that is drawn here, see `levels` above.
-  function show(points, seconds, until = Infinity, loudness = null) {
-    course = points.filter((x) => x.time < until);
-    if (course.length < 2) course = [];
-    last = until > seconds;
-    const pieces = []; // of the line, which has gaps between them
-    for (const x of course) {
+  // The line through `points`, with what it needs to go on where there is no beat. A quiet part, be it
+  // the intro, the outro or in between, has the tempo of the beat next to it if there is a beat that
+  // goes on for longer than it takes from there to the other side of the quiet. In between that is the
+  // one before it if that is long enough, and else the one after it. So a talk at the beginning leaves
+  // no gap, also when something in it sounded like a beat, but a tempo that is heard for some minutes
+  // of an hour of drones is not that of the hour.
+  function bridge(points, seconds, until) {
+    if (!points.length) return [];
+    const pieces = [];
+    for (const x of points) {
       if (x.time - pieces.at(-1)?.at(-1).time <= GAP) pieces.at(-1).push(x);
       else pieces.push([x]);
     }
     const lasts = (piece) => piece.at(-1).time - piece[0].time;
-    // Whether the first beat goes on for longer than the intro may not be known yet. The line waits
-    // for that, or its beginning would be added later.
-    if (!last && pieces.length === 1 && course[0].time > lasts(course)) course = [];
+    const bridged = (from, to) =>
+      pieces.some((piece) => lasts(piece) >= (piece[0].time >= to ? piece[0].time - from : to - piece.at(-1).time));
+    // While a set is scanned, the beat that goes on now, or else the next one, may still turn out to
+    // be long enough. The line waits for that, or a part of it would be added behind its end later.
+    const next = until - points.at(-1).time <= GAP ? pieces.at(-1)[0].time : until;
+    const undecided = (from) => until <= seconds && seconds - next > next - from;
+    const line = [];
+    for (const [i, piece] of pieces.entries()) {
+      const before = pieces[i - 1];
+      const [from, to] = [before?.at(-1).time ?? 0, piece[0].time];
+      if (bridged(from, to)) {
+        const goesOn = before && lasts(before) >= to - from;
+        const { bpm } = goesOn ? before.at(-1) : piece[0];
+        // What was heard for a moment before the quiet would be a little hook in the line.
+        const since = goesOn ? Infinity : (pieces[i - 2]?.at(-1).time ?? -1);
+        line.forEach((x, k) => {
+          if (x.time > since && Math.abs(x.bpm - bpm) < SAME) line[k] = { ...x, bpm };
+        });
+        for (let time = before ? from + STEP : 0; time < to; time += STEP) line.push({ time, bpm });
+      } else if (undecided(from)) return line;
+      line.push(...piece);
+    }
+    const { time: from, bpm } = points.at(-1);
+    if (until > seconds && bridged(from, seconds)) {
+      const outro = [];
+      for (let time = seconds; time > from; time -= STEP) outro.unshift({ time, bpm });
+      line.push(...outro);
+    }
+    return line;
+  }
+
+  // Shows a course as tempoCourse in tracklist.js gives it, of a set of `seconds`, but only what is
+  // before `until`. `loudness` is for a waveform that is drawn here, see `levels` above.
+  function show(points, seconds, until = Infinity, loudness = null) {
+    course = bridge(points.filter((x) => x.time < until), seconds, until);
+    if (course.length < 2) course = [];
+    last = until > seconds;
     duration = seconds;
     levels = loudness;
     if (!levels) bars = [];
     size = '';
     if (course.length) {
-      const [from, to] = [course[0], course.at(-1)];
-      const steps = (length, piece) => Array.from({ length: length <= lasts(piece) ? Math.ceil(length / STEP) : 0 }, (_, i) => i * STEP);
-      course.unshift(...steps(from.time, pieces[0]).map((time) => ({ ...from, time })));
-      if (last) course.push(...steps(seconds - to.time, pieces.at(-1)).reverse().map((left) => ({ ...to, time: seconds - left })));
       const tempos = course.map((x) => x.bpm);
       const [low, high] = [Math.min(...tempos), Math.max(...tempos)];
       const span = Math.max(high - low, SMALLEST);

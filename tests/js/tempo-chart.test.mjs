@@ -218,11 +218,66 @@ describe('the tempo chart', () => {
     assert.equal(c.host(), undefined);
     c.show(points, 1000, 610);
     assert.match(c.line(), /^M2\.5 33\.0L.*L600\.0 33\.0$/, 'and does not go on to the end of the set');
-    // It is known as soon as that beat is over, and at the end of the set.
-    c.show(course([200, 130], [230, 130], [600, 130], [630, 130]), 1000, 660);
-    assert.match(c.line(), /^M200\.0 33\.0L230\.0 33\.0M600\.0/);
+    // It is known as soon as too little of the set is left for that, and at the end of the set.
+    c.show(course([600, 130], [630, 130]), 1000, 660);
+    assert.equal(c.line(), 'M600.0 33.0L630.0 33.0');
     c.show(course([600, 130], [630, 130]), 1000);
     assert.equal(c.line(), 'M600.0 33.0L630.0 33.0');
+  });
+  describe('without a beat for a long time', () => {
+    const beat = (from, to, bpm) => Array.from({ length: (to - from) / 30 + 1 }, (_, i) => [from + i * 30, bpm]);
+    const pieces = (c) => c.line().match(/M/g).length;
+
+    test('goes on if the beat before or after that is longer', () => {
+      const c = setup();
+      // A talk of six and a half minutes, with something like a beat in its first one.
+      c.show(course(...beat(0, 30, 98.2), ...beat(420, 990, 98.4)), 1000);
+      assert.equal(pieces(c), 1);
+      assert.match(c.line(), /^M2\.5 .*L997\.5 /);
+      assert.equal(new Set(c.line().match(/ [\d.]+/g)).size, 1, 'and straight');
+      c.page.box.listeners.pointermove({ clientX: 100 + 200 });
+      assert.equal(c.says(), '98.4 BPM');
+      c.show(course(...beat(0, 510, 120), ...beat(900, 990, 126)), 1000);
+      assert.equal(pieces(c), 1);
+      assert.match(c.line(), /L870\.0 50\.0L900\.0 16\.0/, 'at the tempo of the longer one');
+    });
+    test('has the same tempo there during the whole scan, also when the beat after it gets longer than the one before', () => {
+      const c = setup();
+      const points = course(...beat(0, 330, 120), ...beat(660, 990, 126), [1020, 126]);
+      for (let until = 690; until <= 1050; until += 30) {
+        c.show(points, 1200, until);
+        c.page.box.listeners.pointermove({ clientX: 100 + 400 });
+        assert.equal(c.says(), '120 BPM', `at ${until}`);
+      }
+    });
+    test('also from the very beginning, when what sounded like a beat came a bit later', () => {
+      const c = setup();
+      c.show(course(...beat(60, 90, 98.2), ...beat(420, 990, 98.4)), 1000);
+      assert.equal(pieces(c), 1);
+      assert.match(c.line(), /^M2\.5 /);
+      assert.equal(new Set(c.line().match(/ [\d.]+/g)).size, 1, 'and straight');
+    });
+    test('but stops if both are shorter', () => {
+      const c = setup();
+      c.show(course(...beat(0, 300, 120), ...beat(660, 990, 120)), 1000);
+      assert.equal(pieces(c), 2);
+      c.page.box.listeners.pointermove({ clientX: 100 + 480 });
+      assert.equal(c.says(), null);
+    });
+    test('waits there until that is known, and never adds anything behind its end', () => {
+      const c = setup();
+      const points = course(...beat(0, 30, 98), ...beat(420, 990, 98));
+      const ends = [];
+      let before = [''];
+      for (let until = 90; until <= 1020; until += 30) {
+        c.show(points, 1000, until);
+        const now = c.line().match(/[ML][\d.]+/g);
+        assert.deepEqual(now.slice(0, before.length - 1), before.slice(0, -1), `at ${until}`);
+        ends.push(parseFloat(now.at(-1).slice(1)));
+        before = now;
+      }
+      assert.deepEqual([...new Set(ends)].slice(0, 3), [30, 810, 840]);
+    });
   });
   test('is drawn again when the waveform changes its size', () => {
     const c = setup();
