@@ -1,7 +1,9 @@
-name: Downloads
+name: Old address for updates
 
-# Puts the files of the releases online, see scripts/downloads.mjs. The Release workflow runs
-# this at its end. Run it by hand after a change to the notes of a release.
+# Copies up to 0.8.0 look for updates on GitHub Pages, newer ones at the newest release. This
+# puts the same two files there, which lead to the release, so that the old copies get it too.
+# Once they have it, GitHub Pages can be turned off, and this file and its job in release.yml
+# can go. The Release workflow runs this at its end.
 on:
   workflow_dispatch:
   workflow_call:
@@ -17,24 +19,17 @@ permissions:
 
 jobs:
   downloads:
-    name: Files for downloads and updates
+    name: Lead old copies to the release
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-      - run: node scripts/downloads.mjs
+      - run: gh release download --repo "$GITHUB_REPOSITORY" --pattern appcast.xml --pattern updates.json --dir downloads
         env:
           GH_TOKEN: ${{ github.token }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: build/downloads
+          path: downloads
       - id: deploy
         uses: actions/deploy-pages@v5

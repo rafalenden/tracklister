@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Builds what a release has to download, into build/release:
 #
-#   Tracklister-<version>.zip  the app for Mac, with the extensions for all browsers in it
+#   Tracklister.zip  the app for Mac, with the extensions for all browsers in it
 #
 # The Release workflow runs this on a Mac of GitHub's, which has no Apple account in Xcode.
 # So Xcode only builds, and the app is signed here, with the "Developer ID Application"
 # certificate in the keychain. Then Apple notarises it, for which NOTARY_KEY_PATH,
 # NOTARY_KEY_ID and NOTARY_ISSUER_ID name an App Store Connect API key. On your own Mac,
-# `npm run package -- --skip-notary` tries everything but that, and calls the files -test.
+# `npm run package -- --skip-notary` tries everything but that, and makes Tracklister-test.zip.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -76,10 +76,10 @@ sign "$app" 'Tracklister/Tracklister/Tracklister Browsers.entitlements' 'Trackli
 codesign --verify --deep --strict "$app"
 echo "Signed by $identity"
 
-label=$version
+file=$out/Tracklister.zip
 if [ "${1:-}" = --skip-notary ]; then
   # Not the name of a release: its files may be in the same folder.
-  label=$version-test
+  file=$out/Tracklister-test.zip
   echo "Not notarised: macOS will not open this copy on another Mac."
 else
   for name in NOTARY_KEY_PATH NOTARY_KEY_ID NOTARY_ISSUER_ID; do
@@ -98,7 +98,7 @@ else
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
-rm -f "$out/Tracklister-$label.zip"
-ditto -c -k --keepParent "$app" "$out/Tracklister-$label.zip"
+rm -f "$file"
+ditto -c -k --keepParent "$app" "$file"
 
-ls -l "$out/Tracklister-$label.zip"
+ls -l "$file"

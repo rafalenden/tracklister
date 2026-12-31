@@ -11,9 +11,12 @@ const source = join(root, 'webext');
 const target = join(root, 'build', 'extensions');
 
 export const FIREFOX_ID = 'tracklister@enden.com';
-// Where the files of the releases are, see downloads.mjs. Copies that are installed look there for new
-// versions, so it has to stay at this address.
-export const DOWNLOADS = 'https://rafalenden.github.io/tracklister/';
+export const RELEASES = 'https://github.com/rafalenden/tracklister/releases/';
+// The files of the newest release. Copies that are installed look there for new versions, see
+// downloads.mjs, so it has to stay at this address, and the files have to keep their names.
+export const DOWNLOADS = `${RELEASES}latest/download/`;
+// What Mozilla has signed.
+export const SIGNED = { [FIREFOX_ID]: 'Tracklister-for-Firefox.xpi' };
 // Gives the folder for Chrome the id that Browsers.swift lets in. The Chrome Web Store
 // chooses an id and a key of its own for the first upload. From then on its public key
 // belongs here (Package > View public key) and its id in Browsers.swift.

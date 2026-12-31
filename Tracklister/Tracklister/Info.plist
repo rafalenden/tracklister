@@ -38,7 +38,7 @@
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://rafalenden.github.io/tracklister/appcast.xml</string>
+	<string>https://github.com/rafalenden/tracklister/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>xW4xRPZHw8REQkVlLLf+NORxCa8hhSudOfkA7VlcSQc=</string>
 </dict>

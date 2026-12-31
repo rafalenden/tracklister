@@ -63,6 +63,7 @@ jobs:
         run: node scripts/release.mjs $DRY_RUN
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
           # The commit-msg hook is for people.
           HUSKY: 0
@@ -110,17 +111,21 @@ jobs:
           npm run extensions
           node scripts/firefox.mjs
           gh release upload "v$NEXT" build/release/*.xpi --clobber
+          # Only then Firefox may hear of it.
+          gh release download "v$NEXT" --pattern updates.json --dir build/release --clobber
+          node scripts/downloads.mjs
+          gh release upload "v$NEXT" build/release/updates.json --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ needs.release.outputs.next }}
 
-  # Also without a file for Firefox. Once that is there, "Re-run failed jobs" runs this again.
+  # For copies up to 0.8.0, see the workflow. Also without a file for Firefox. Once that is there,
+  # "Re-run failed jobs" runs this again.
   downloads:
-    name: Downloads
+    name: Old address for updates
     needs: [release, firefox]
     if: ${{ !cancelled() && !inputs.dry_run && needs.release.outputs.next }}
     uses: ./.github/workflows/downloads.yml
-    secrets: inherit
     permissions:
       contents: read
       pages: write

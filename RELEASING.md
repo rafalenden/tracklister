@@ -5,9 +5,9 @@ Open [Actions > Release](https://github.com/rafalenden/tracklister/actions/workf
 1. runs all tests;
 2. lets [semantic-release](https://semantic-release.gitbook.io/) read the commits since the last `v*` tag and pick the next version;
 3. writes that version into the manifest and the Xcode project, builds the app, signs it and has Apple notarise it;
-4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes and the files to download;
+4. commits the version, tags it and makes a [GitHub release](https://github.com/rafalenden/tracklister/releases) with release notes, the app, and what installed copies look at for updates;
 5. has Mozilla sign the extension for Firefox, without listing it, and adds that file to the release;
-6. puts the files online for everyone, on GitHub Pages, where the app and Firefox look for updates.
+6. tells copies up to 0.8.0 of it, which still look for updates on GitHub Pages.
 
 If one of the first four fails, nothing is tagged or released, and the workflow can be run again. If only one of the last two fails, use **Re-run failed jobs**: it goes on where it was. Mozilla usually takes minutes, but can take a day.
 
@@ -19,14 +19,17 @@ Without a `feat:`, `fix:` or `perf:` commit since the last release it ends with 
 
 | File | For |
 | --- | --- |
-| `Tracklister-<version>.zip` | Everyone: the app for Mac, with the extensions for all browsers in it |
-| `Tracklister-for-Firefox-<version>.xpi` | Firefox 140 or newer. The next release has it inside the app |
+| `Tracklister.zip` | Everyone: the app for Mac, with the extensions for all browsers in it |
+| `Tracklister-for-Firefox.xpi` | Firefox 140 or newer. The next release has it inside the app |
+| `appcast.xml`, `updates.json` | What the app and Firefox look at for a new version, see `scripts/downloads.mjs` |
 
-The repository is private, so only its members can download them here. For everyone else, [enden.com/download/tracklister](https://enden.com/download/tracklister) always gives out the newest app. It leads to `Tracklister.zip` among the files on GitHub Pages (`public/_redirects` in the project of enden.com). There is no page to look at. `npm run downloads` collects the files in `build/downloads`, and the workflow [Downloads](https://github.com/rafalenden/tracklister/actions/workflows/downloads.yml) puts them online again, such as after a change to the notes of a release. The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
+The names have no version in them, so that `https://github.com/rafalenden/tracklister/releases/latest/download/<file>` always gives out the newest one. [enden.com/download/tracklister](https://enden.com/download/tracklister) leads to the app there (`public/_redirects` in the project of enden.com). The stores are separate, see [webext/PUBLISHING.md](webext/PUBLISHING.md).
 
 ## Updates
 
-The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. It looks for a new version whenever it is started, and once a day while it stays open. For those who only use the extension, the panel on the page tells of a new version too, and opens the app for it (`UpdateNotice.swift`). Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the same address, so the files must not move.
+The app updates itself with [Sparkle](https://sparkle-project.org), together with the extensions in it. It looks for a new version whenever it is started, and once a day while it stays open. For those who only use the extension, the panel on the page tells of a new version too, and opens the app for it (`UpdateNotice.swift`). Safari takes the new one at once, and Chrome and those based on it at their next start, as they load it from the folder in the app. Firefox updates its extension itself. Copies that are installed keep looking at the newest release, so the repository has to stay public and keep its name, and the files theirs.
+
+Copies up to 0.8.0 look on GitHub Pages instead. The workflow [Old address for updates](.github/workflows/downloads.yml) leads them to the release. Once they all have a newer version, turn GitHub Pages off, and remove that workflow and its job in `release.yml`.
 
 Sparkle only accepts files that are signed with our key, whose public half is `SUPublicEDKey` in the app's `Info.plist`. A build for the Mac App Store has to go without Sparkle.
 
@@ -59,4 +62,4 @@ The workflow needs these [secrets](https://github.com/rafalenden/tracklister/set
 
 The certificate is valid until 25 January 2028. The two files in `Tracklister/Profiles` tie the app to it, and are in every copy of the app anyway. With a new certificate, or when the app gets another capability from Apple, they need to be replaced: archive the app in Xcode, choose Distribute App > Direct Distribution, and take `Contents/embedded.provisionprofile` out of the app and out of the extension in `Contents/PlugIns`.
 
-`npm run package -- --skip-notary` builds the same files on your own Mac, with `-test` in their names, as Apple has not notarised them.
+`npm run package -- --skip-notary` builds the app on your own Mac too, as `Tracklister-test.zip`, as Apple has not notarised it.

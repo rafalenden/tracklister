@@ -1,40 +1,31 @@
-// Collects the files of all releases for GitHub Pages, into build/downloads. The repository is
-// private, so nobody else can download from its releases. There is no page to look at:
+// Makes what installed copies look at for a new version. Both are files of the release, as
+// GitHub gives out those of the newest release at one address (DOWNLOADS in extensions.mjs):
 //
-//   Tracklister.zip   the newest app, where enden.com/download/tracklister leads to
-//   files/<version>/  the files of each release
-//   appcast.xml       what the app looks at once a day. It only accepts what is signed with
-//                     SPARKLE_PRIVATE_KEY
-//   updates.json      the same for Firefox
+//   appcast.xml   for the app. It only accepts what is signed with SPARKLE_PRIVATE_KEY
+//   updates.json  for Firefox
 //
-// The workflow "Downloads" puts them online. To look at them first: `npm run downloads`.
-import { execFileSync } from 'node:child_process';
+// release.config.mjs has them made before a release. Mozilla only signs after it, so until then
+// updates.json is the one from the release before. The Release workflow then runs this, which
+// puts the file that Mozilla has signed into it: node scripts/downloads.mjs
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DOWNLOADS, FIREFOX_ID } from './extensions.mjs';
+import { DOWNLOADS, RELEASES, SIGNED } from './extensions.mjs';
 import { buildOf } from './version.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const target = join(root, 'build', 'downloads');
-const repo = process.env.GITHUB_REPOSITORY ?? 'rafalenden/tracklister';
-
-// The files of a release. Older ones also had a separate one for Chrome.
-const MAC = { is: /^Tracklister-\d.*\.zip$/, name: 'Mac' };
-const FIREFOX = { is: /^Tracklister-for-Firefox-.*\.xpi$/, name: 'Firefox' };
-const CHROME = { is: /^Tracklister-for-Chrome-.*\.zip$/, name: 'Chrome' };
-const KINDS = [MAC, FIREFOX, CHROME];
-const NEWEST = 'Tracklister.zip';
+const folder = join(root, 'build', 'release');
+// The app for Mac.
+const APP = 'Tracklister.zip';
 
 const SECTIONS = { Features: 'New', 'Bug Fixes': 'Fixed', 'Performance Improvements': 'Faster' };
 // The scopes of commits that are names, as `fix(soundcloud): ...` begins with it.
 const NAMES = { soundcloud: 'SoundCloud', youtube: 'YouTube', mixcloud: 'Mixcloud', safari: 'Safari', chrome: 'Chrome', firefox: 'Firefox' };
 
 const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const versionOf = (release) => release.tag_name.replace(/^v/, '');
-const fileOf = (release, { is }) => release.assets.find(({ name }) => is.test(name));
-const pathOf = (release, file) => `files/${versionOf(release)}/${file.name}`;
+// A file of one release, which stays the same when there is a newer one.
+const linkTo = (version, name) => `${RELEASES}download/v${version}/${name}`;
 
 // The notes of semantic-release as [{ title, items }], without the links to the commits.
 export function notesOf(body) {
@@ -50,7 +41,7 @@ export function notesOf(body) {
   return sections.filter(({ items }) => items.length);
 }
 
-const notes = (release) => notesOf(release.body).map(({ title, items }) => `<h3>${escape(title)}</h3>
+const list = (body) => notesOf(body).map(({ title, items }) => `<h3>${escape(title)}</h3>
       <ul>${items.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>`).join('\n      ');
 
 // Sparkle's private key is 32 bytes in base64. Its public half is in the app's Info.plist.
@@ -62,64 +53,56 @@ export function signer(secret) {
   return { publicKey, sign: (data) => sign(null, data, key).toString('base64') };
 }
 
+// The key of the Release workflow, if installed copies accept what it signs.
+export function updateKey(secret = process.env.SPARKLE_PRIVATE_KEY) {
+  if (!secret) throw new Error('SPARKLE_PRIVATE_KEY is not set, see RELEASING.md.');
+  const key = signer(secret);
+  const plist = readFileSync(join(root, 'Tracklister', 'Tracklister', 'Info.plist'), 'utf8');
+  if (!plist.includes(`<string>${key.publicKey}</string>`)) throw new Error('SPARKLE_PRIVATE_KEY does not belong to SUPublicEDKey in Info.plist: the app would refuse every update.');
+  return key;
+}
+
 // What the app reads, see https://sparkle-project.org/documentation/publishing
-export function appcastOf([latest], signatureOf) {
-  const file = fileOf(latest, MAC);
-  const version = versionOf(latest);
+export function appcastOf({ version, notes }, { length, signature, date = new Date() }) {
   return `<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>Tracklister</title>
     <item>
       <title>${escape(version)}</title>
-      <pubDate>${new Date(latest.published_at).toUTCString()}</pubDate>
+      <pubDate>${date.toUTCString()}</pubDate>
       <sparkle:version>${buildOf(version)}</sparkle:version>
       <sparkle:shortVersionString>${escape(version)}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description>${escape(notes(latest))}</description>
-      <enclosure url="${escape(DOWNLOADS + pathOf(latest, file))}" length="${file.size}" type="application/octet-stream" sparkle:edSignature="${signatureOf(latest, file)}"/>
+      <description>${escape(list(notes))}</description>
+      <enclosure url="${escape(linkTo(version, APP))}" length="${length}" type="application/octet-stream" sparkle:edSignature="${signature}"/>
     </item>
   </channel>
 </rss>
 `;
 }
 
-// What Firefox reads: the newest version that Mozilla has signed.
-export function updatesOf(releases, hashOf) {
-  const signed = releases.find((release) => fileOf(release, FIREFOX));
-  const updates = signed ? [signed].map((release) => {
-    const file = fileOf(release, FIREFOX);
-    return { version: versionOf(release), update_link: DOWNLOADS + pathOf(release, file), update_hash: `sha256:${hashOf(release, file)}` };
-  }) : [];
-  return JSON.stringify({ addons: { [FIREFOX_ID]: { updates } } }, null, 2);
+// What Firefox reads: `before` with the files of this version in it, as [id, data].
+export function updatesOf(before, version, files) {
+  const updates = files.map(([id, data]) => [id, {
+    updates: [{ version, update_link: linkTo(version, SIGNED[id]), update_hash: `sha256:${createHash('sha256').update(data).digest('hex')}` }],
+  }]);
+  return `${JSON.stringify({ addons: { ...before.addons, ...Object.fromEntries(updates) } }, null, 2)}\n`;
 }
 
-function build() {
-  const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1e8 });
-  const releases = JSON.parse(gh('api', `repos/${repo}/releases?per_page=100`))
-    .filter(({ draft, prerelease }) => !draft && !prerelease)
-    .map((release) => ({ ...release, assets: release.assets.filter(({ name }) => KINDS.some(({ is }) => is.test(name))) }))
-    .filter(({ assets }) => assets.length)
-    .sort((a, b) => b.published_at.localeCompare(a.published_at));
-  if (!releases.length) throw new Error('There is no release with files yet.');
-  rmSync(target, { recursive: true, force: true });
-  for (const release of releases) {
-    const folder = join(target, 'files', versionOf(release));
-    mkdirSync(folder, { recursive: true });
-    gh('release', 'download', release.tag_name, '--repo', repo, '--dir', folder, ...release.assets.flatMap(({ name }) => ['--pattern', name]));
-  }
-  const read = (release, file) => readFileSync(join(target, pathOf(release, file)));
-  writeFileSync(join(target, NEWEST), read(releases[0], fileOf(releases[0], MAC)));
-  writeFileSync(join(target, 'updates.json'), updatesOf(releases, (...file) => createHash('sha256').update(read(...file)).digest('hex')));
-  if (process.env.SPARKLE_PRIVATE_KEY) {
-    const { publicKey, sign: signed } = signer(process.env.SPARKLE_PRIVATE_KEY);
-    const plist = readFileSync(join(root, 'Tracklister', 'Tracklister', 'Info.plist'), 'utf8');
-    if (!plist.includes(`<string>${publicKey}</string>`)) throw new Error('SPARKLE_PRIVATE_KEY does not belong to SUPublicEDKey in Info.plist: the app would refuse every update.');
-    writeFileSync(join(target, 'appcast.xml'), appcastOf(releases, (...file) => signed(read(...file))));
-  } else {
-    console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}Without SPARKLE_PRIVATE_KEY the app does not find updates, see RELEASING.md.`);
-  }
-  console.log(`${target}: ${releases.map(versionOf).join(', ')}`);
+// Before a release, when the app is built: `release` is what semantic-release calls nextRelease.
+export async function prepare(release) {
+  const zip = readFileSync(join(folder, APP));
+  writeFileSync(join(folder, 'appcast.xml'), appcastOf(release, { length: zip.length, signature: updateKey().sign(zip) }));
+  const response = await fetch(`${DOWNLOADS}updates.json`);
+  if (!response.ok) throw new Error(`${DOWNLOADS}updates.json answered HTTP ${response.status}`);
+  writeFileSync(join(folder, 'updates.json'), await response.text());
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) build();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const file = join(folder, 'updates.json');
+  const { version } = JSON.parse(readFileSync(join(root, 'webext', 'manifest.json'), 'utf8'));
+  const signed = Object.entries(SIGNED).map(([id, name]) => [id, join(folder, name)]).filter(([, path]) => existsSync(path));
+  writeFileSync(file, updatesOf(JSON.parse(readFileSync(file, 'utf8')), version, signed.map(([id, path]) => [id, readFileSync(path)])));
+  console.log(`${file}: ${signed.length} new`);
+}

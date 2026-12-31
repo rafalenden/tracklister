@@ -68,12 +68,11 @@ The keyboard's media keys work too.
 
 You need a Mac with macOS 14 or later, also for the extension: the app is what recognises the songs.
 
-1. Download `Tracklister-<version>.zip` from the [releases](https://github.com/rafalenden/tracklister/releases), or [build the app](#development) yourself.
+1. Download [Tracklister.zip](https://github.com/rafalenden/tracklister/releases/latest/download/Tracklister.zip), or [build the app](#development) yourself.
 2. Move Tracklister to your Applications folder and open it once. It connects itself with the browsers on your Mac.
 3. Add the extension to your browser:
    - **Safari** – it comes with the app. Turn it on in Safari > Settings > Extensions, and allow it on the three sites.
-   - **Chrome, Edge, Brave, Arc, Vivaldi and Opera** – download and unzip `Tracklister-for-Chrome-<version>.zip`. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the folder. Keep the folder, as the browser loads the extension from there.
-   - **Firefox 140 or later** – for now only as a temporary add-on, see [Trying it out](webext/PUBLISHING.md#trying-it-out).
+   - **Chrome, Edge, Brave, Arc, Vivaldi, Opera, and Firefox 140 or later** – the extension is in the app. Click **Install…** next to the browser in the app's list, which shows the steps.
 4. Reload the pages that were open already.
 
 ## Privacy

@@ -10,7 +10,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIREFOX_ID } from './extensions.mjs';
+import { FIREFOX_ID, SIGNED } from './extensions.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -97,7 +97,7 @@ async function run() {
   if (process.argv.includes('--check')) return;
   const { version } = JSON.parse(readFileSync(join(root, 'webext', 'manifest.json'), 'utf8'));
   const signed = await amo.sign(readFileSync(join(root, 'build', 'extensions', `tracklister-firefox-${version}.zip`)), version);
-  const file = join(root, 'build', 'release', `Tracklister-for-Firefox-${version}.xpi`);
+  const file = join(root, 'build', 'release', SIGNED[FIREFOX_ID]);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, signed);
   console.log(`Signed: ${file}`);

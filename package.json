@@ -9,7 +9,6 @@
     "tempo": "node scripts/tempo.mjs",
     "extensions": "node scripts/extensions.mjs",
     "package": "bash scripts/package.sh",
-    "downloads": "node scripts/downloads.mjs",
     "test": "npm run test:js && npm run test:swift",
     "test:js": "node --test \"tests/js/*.test.mjs\"",
     "test:swift": "swift test",

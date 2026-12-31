@@ -11,7 +11,7 @@ import AppKit
 nonisolated struct UpdateNotice {
 
     /// What the app itself looks at, see scripts/downloads.mjs.
-    static let feed = URL(string: "https://rafalenden.github.io/tracklister/appcast.xml")!
+    static let feed = URL(string: "https://github.com/rafalenden/tracklister/releases/latest/download/appcast.xml")!
     /// How long an answer counts, in seconds.
     static let interval: TimeInterval = 6 * 3600
 

@@ -9,6 +9,8 @@
 // The preset (conventional-changelog-conventionalcommits) stays on version 9 for as long as
 // the notes generator uses conventional-changelog-writer 8, which version 10 does not take.
 
+import { prepare, updateKey } from './scripts/downloads.mjs';
+
 // What was reverted before it was released is no news. Found by the number of the commit, as
 // the title of a revert lacks the type: `revert: show ...` takes back `feat: show ...`.
 const parserOpts = { revertPattern: /This reverts commit (\w+)/, revertCorrespondence: ['hash'] };
@@ -35,6 +37,9 @@ export default {
     ],
     // Builds, signs and notarises with the new version. If that fails, nothing is tagged.
     ['@semantic-release/exec', { prepareCmd: 'node scripts/version.mjs ${nextRelease.version} && bash scripts/package.sh' }],
+    // What the app and Firefox look at for a new version. The key is checked at the start, also in
+    // a rehearsal: without it, nobody's app would find or accept this version.
+    { verifyConditions: () => void updateKey(), prepare: (_, { nextRelease }) => prepare(nextRelease) },
     [
       '@semantic-release/git',
       {
@@ -46,7 +51,9 @@ export default {
       '@semantic-release/github',
       {
         assets: [
-          { path: 'build/release/Tracklister-[0-9]*.zip', label: 'Tracklister for Mac, with the extensions for all browsers' },
+          { path: 'build/release/Tracklister.zip', label: 'Tracklister for Mac, with the extensions for all browsers' },
+          { path: 'build/release/appcast.xml', label: 'For updates of the app' },
+          { path: 'build/release/updates.json', label: 'For updates in Firefox' },
         ],
         successComment: false,
         failComment: false,
