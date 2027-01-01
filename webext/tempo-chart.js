@@ -104,6 +104,10 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
   let xOf, yOf, hiddenAt;
   let bar = null; // of the player, where the waveform is drawn here, as the site gave it
   let wide, high; // pixels
+  // How many pixels of the page one of the chart takes. That is not 1 where a part of the page is
+  // enlarged. What the page says of sizes and of the pointer is in its own pixels, and all that is
+  // drawn here is enlarged with the rest.
+  let scale = 1;
   let playedTo = 0; // pixels
   // How far into the set the line is seen, the BPM at the top and how many there are from there
   // to the bottom: as it is now, and as it will be.
@@ -125,7 +129,7 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
   function fit(width, height, end) {
     [wide, high] = [width, height];
     // The light goes on beside the waveform, but not beyond the page, which could then be scrolled.
-    const beside = Math.max(0, Math.min(LIGHT + FADE, host.ownerDocument.documentElement.clientWidth - host.getBoundingClientRect().right));
+    const beside = Math.max(0, Math.min(LIGHT + FADE, (host.ownerDocument.documentElement.clientWidth - host.getBoundingClientRect().right) / scale));
     parts.box.style.setProperty('--beside', `${beside}px`);
     hiddenAt = (x) => Math.max(0, width + beside - x);
     // The round ends of the line touch the edges of the waveform from the inside.
@@ -189,8 +193,8 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
   // As far as the set was played, and what a click at the pointer would skip, forward or back.
   function colorBars() {
     const within = (x) => Math.min(wide, Math.max(0, x));
-    const played = within(bar.played());
-    const pointed = pointer ? within(pointer.clientX - host.getBoundingClientRect().left) : played;
+    const played = within(bar.played() / scale);
+    const pointed = pointer ? within((pointer.clientX - host.getBoundingClientRect().left) / scale) : played;
     const only = (part, from, to) => (part.style.clipPath = `inset(0 ${(wide - to).toFixed(1)}px 0 ${from.toFixed(1)}px)`);
     only(parts.played, 0, played);
     only(parts.ahead, Math.min(played, pointed), Math.max(played, pointed));
@@ -259,11 +263,11 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     const there = across ? Math.min(time, now.end) : near.time;
     const [x, y] = [xOf(there), yOf(tempoAt(there))];
     put(parts.dot, x, y);
-    const at = e.clientX - left;
+    const at = (e.clientX - left) / scale;
     const beside = timeLabel?.place?.();
-    if (beside) put(parts.says, beside.left + beside.width / 2 - left, AWAY); // right over the bars
-    else if (bar) put(parts.says, Math.min(width - ASIDE, Math.max(ASIDE, at)), AWAY);
-    else if (timeLabel?.above) put(parts.says, at, Math.min(y, e.clientY - top - timeLabel.above - APART + AWAY));
+    if (beside) put(parts.says, (beside.left + beside.width / 2 - left) / scale, AWAY); // right over the bars
+    else if (bar) put(parts.says, Math.min(wide - ASIDE, Math.max(ASIDE, at)), AWAY);
+    else if (timeLabel?.above) put(parts.says, at, Math.min(y, (e.clientY - top) / scale - timeLabel.above - APART + AWAY));
     else put(parts.says, x, y);
     parts.dot.style.setProperty('--here', rainbowAt(there / duration));
   }
@@ -347,12 +351,14 @@ globalThis.tracklisterTempoChart = ({ el, prefs, waveform, color, range = [0.16,
     bar = found;
     host.style.cssText = bar ? `top: auto; height: ${bar.height}px;` : '';
     parts.ball.hidden = !bar;
-    const { width, height } = bar ? { width: box.getBoundingClientRect().width, height: bar.height } : box.getBoundingClientRect();
-    if (size !== `${width} ${height} ${end}`) {
-      size = `${width} ${height} ${end}`;
+    scale = host.getBoundingClientRect().width / parseFloat(getComputedStyle(host).width) || 1;
+    const shown = box.getBoundingClientRect();
+    const [width, height] = [shown.width / scale, bar ? bar.height : shown.height / scale];
+    if (size !== `${width} ${height} ${end} ${scale}`) {
+      size = `${width} ${height} ${end} ${scale}`;
       const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (still && now) now = { ...goal };
-      fit(width, height, end);
+      fit(width, height, end / scale);
       drawLine();
       full = bar ? heights(width, height) : [];
       // They rise when they are new, but not when the player changes its size.

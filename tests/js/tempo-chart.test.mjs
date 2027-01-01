@@ -39,6 +39,8 @@ function setup({ still = false, timeLabel, range, color = () => '#ff5500' } = {}
   const document = { createElementNS: create, createElement: (name) => create(null, name) };
   run(readWebext('tempo-chart.js'), {
     globalThis: shared, document, matchMedia: () => ({ matches: still }), requestAnimationFrame: (fn) => waiting.push(fn), performance: { now: () => clock },
+    // The page can show all of this larger than it is, which only its own sizes tell.
+    getComputedStyle: (x) => ({ width: `${x.getBoundingClientRect().width / (page.scale ?? 1)}px` }),
   });
   const el = (_tag, cls, text) => Object.assign(node(cls ?? ''), { textContent: text ?? '' });
   const prefs = { tempoLine: true, tempoColor: null };
@@ -435,6 +437,16 @@ describe('the tempo chart', () => {
     assert.deepEqual([at(40), at(125), at(150), at(260)], [[40, 50], [125, 41.5], [150, 33], [260, 16]]);
     assert.deepEqual([at(320), at(880)], [[300, 16], [900, 16]], 'but not beside the line, where there is no beat');
   });
+  test('stays on the waveform and at the pointer where the page shows that larger than it is', () => {
+    const c = setup();
+    Object.assign(c.page, { box: node('', 1250, 125), scale: 1.25 });
+    c.show(course([0, 120], [250, 125], [500, 130], [750, 130], [1000, 130]), 1000);
+    assert.equal(c.line(), 'M2.5 50.0L250.0 33.0L500.0 16.0L750.0 16.0L997.5 16.0', 'in its own pixels, which are enlarged with the rest');
+    c.page.box.listeners.pointermove({ clientX: 100 + 750, clientY: 250 });
+    assert.deepEqual(c.dotAt(), [600, 16], '750 pixels of the page');
+    assert.deepEqual(c.saysAt(), [600, 16]);
+  });
+
   test('says the tempo right at the line everywhere on a waveform', () => {
     const c = setup();
     c.show(course([0, 130], [30, 130], [970, 130], [1000, 130]), 1000);
