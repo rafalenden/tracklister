@@ -1,7 +1,9 @@
 // The shared tracklist panel. Each site supplies its own layout.
 'use strict';
 
-globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK, NOTE, copyText, serviceLinks, fmtTime }) => {
+globalThis.tracklisterPanel = ({
+  site, el, icon, prefs, savePrefs, newLink, ICONS, CHECK, NOTE, copyText, serviceLinks, serviceName, isLink, fmtTime,
+}) => {
   // How the panel looks on every site. Each adds its own style to it. No colour here
   // belongs to one of them: what stands out does so in greys.
   const STYLE = `
@@ -11,6 +13,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #f2f2f2; color-scheme: dark;
       /* What stands out, the same pointed at, what is written on it, and its tint behind a row. */
       --mark: #e6e6e6; --mark-hover: #fff; --mark-ink: #0f0f0f; --mark-tint: rgba(255,255,255,.13);
+      --wrong: #ff8a80;
     }
     header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; user-select: none; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--mark); flex: none; }
@@ -41,7 +44,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     .panel .update .hide:hover { color: var(--mark-hover); }
     .update .hide svg { width: 12px; height: 12px; fill: currentColor; display: block; }
     .msg { padding: 16px; color: #c8c8c8; }
-    .msg.error { color: #ff8a80; }
+    .msg.error { color: var(--wrong); }
     .row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; border-top: 1px solid #2c2c2c; }
     /* A live stream cannot be moved to a song. */
     .panel.live .row { cursor: default; }
@@ -80,10 +83,11 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
        artist's last line, which fades out before them, so that they need no room of their
        own and nothing moves. Of more than five, the last three show in full, the one before
        them at half strength and the one before that barely, which shows that there are more.
-       Pointed at themselves, all of them unfold to the left. Each is 20 pixels wide, and all
-       of them fit on one line in the 320 pixels of the smaller cover. The padding reaches
-       the edges of the row, so that a click just beside a service does not jump to the song. */
-    .meta { --all: calc(var(--services) * 20px); --shown: min(var(--all), 100px); }
+       Pointed at themselves, all of them unfold to the left. Each is 20 pixels wide, or less
+       where not all of them fit beside the cover: with links that the user added there can
+       be any number. The padding reaches the edges of the row, so that a click just beside
+       a service does not jump to the song. */
+    .meta { container-type: inline-size; --one: min(20px, (100cqw + 3px) / var(--services)); --all: calc(var(--services) * var(--one)); --shown: min(var(--all), 100px); }
     .meta:has(.links:hover, .links :focus-visible) { --shown: var(--all); }
     /* The fade is 50 pixels long: 16 and 36 are the middles of the two services in it. While
        nothing is folded up it lies outside, to the left. */
@@ -101,10 +105,14 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     @media (prefers-reduced-motion: reduce) { .row .links, .row .names .artist { transition: none !important; } }
     .links:empty { display: none; }
     /* No gaps in between, where a click would do nothing. */
-    .links a, .links button { display: inline-flex; flex: none; padding: 2px 3px; color: #a0a0a0; overflow: visible; }
+    .links a, .links button { display: grid; place-items: center; flex: none; width: var(--one); padding: 2px 0; color: #a0a0a0; overflow: visible; }
     .links button { background: none; border-radius: 0; }
     .links a:hover, .links button:hover, .links button.copied { color: var(--mark-hover); }
-    .links svg { width: 14px; height: 14px; fill: currentColor; display: block; }
+    .links :is(svg, .letter) { width: min(14px, 100%); }
+    .links svg { height: 14px; fill: currentColor; display: block; }
+    /* Stands in for the logo of a link that the user added. */
+    .letter { display: grid; place-items: center; flex: none; width: 14px; height: 14px; border-radius: 3px; background: currentColor;
+      font-size: 10px; font-weight: 700; line-height: 1; -webkit-text-fill-color: var(--mark-ink); }
     /* A square, for the tint while the settings are open. The margin keeps the header low. */
     .gear { background: none; margin: -2px 0; padding: 4px; display: flex; color: #a0a0a0; }
     .gear:hover { background: none; color: var(--mark-hover); }
@@ -114,30 +122,48 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     .panel.configuring .settings { display: block; }
     .panel.configuring .body, .panel.configuring .actions { display: none; }
     .settings h4 { margin: 10px 16px 6px; font-size: 11px; font-weight: 600; color: #a0a0a0; text-transform: uppercase; letter-spacing: .04em; }
-    .svc { display: flex; align-items: center; padding: 0 10px 0 16px; }
+    .svc { display: flex; flex-wrap: wrap; align-items: center; padding: 0 10px 0 16px; }
     .svc.dragging { background: #2e2e2e; }
-    .svc .toggle { display: flex; align-items: center; gap: 8px; flex: 1; padding: 5px 0; cursor: pointer; }
+    .svc .toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 5px 0; cursor: pointer; }
     .svcs .toggle { cursor: grab; user-select: none; -webkit-user-select: none; }
-    .svc.off .name, .svc.off .toggle svg { opacity: .4; }
+    .svcs .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .svc.off :is(.name, .letter, .toggle svg) { opacity: .4; }
     .svc svg { width: 15px; height: 15px; fill: #c8c8c8; flex: none; }
+    .svc .letter { width: 15px; height: 15px; color: #c8c8c8; }
     .svc .grip { display: flex; padding: 5px 6px; cursor: grab; touch-action: none; }
-    .svc .grip svg { fill: #6f6f6f; }
-    .svc .grip:hover svg, .svc.dragging .grip svg { fill: var(--mark-hover); }
+    .svc button { display: flex; padding: 5px; }
+    .settings button, .settings button:hover { background: none; }
+    .svc :is(.grip, button) svg { fill: #6f6f6f; }
+    .svc :is(.grip, button):hover svg, .svc.dragging .grip svg { fill: var(--mark-hover); }
+    .svc button svg { width: 14px; height: 14px; }
+    /* The name and the address of a link that the user added, below its row. */
+    .fields { box-sizing: border-box; flex: 1 0 100%; display: grid; gap: 6px; padding: 2px 6px 8px 22px; }
+    .svc.dragging .fields { display: none; }
+    .fields input { box-sizing: border-box; width: 100%; margin: 0; padding: 5px 8px; border: 0; border-radius: 6px;
+      background: var(--mark-tint); color: inherit; font: inherit; }
+    .fields input:focus { outline: 2px solid var(--mark); }
+    .fields input[aria-invalid=true] { outline: 2px solid var(--wrong); }
+    /* As high as the longest of what it says, so that nothing below it moves. */
+    .fields p { margin: 0; min-height: 2lh; font-size: 11px; color: #a0a0a0; }
+    .fields [aria-invalid=true] + p { color: var(--wrong); }
+    .add { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 16px; color: #a0a0a0; }
+    .add:hover { color: var(--mark-hover); }
+    .add svg { width: 14px; height: 14px; fill: currentColor; }
     /* A box of our own, since the browser's is light whether it is ticked or not:
        an empty outline when off, filled with a tick on it when on. */
-    .svc input {
+    .toggle input {
       appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none;
       display: grid; place-content: center; width: 14px; height: 14px; margin: 0;
       border: 1.5px solid #8a8a8a; border-radius: 4px; background: none; cursor: pointer;
     }
-    .svc input:hover { border-color: var(--mark-hover); }
-    .svc input:checked { border-color: var(--mark); background: var(--mark); }
-    .svc input:checked:hover { border-color: var(--mark-hover); background: var(--mark-hover); }
-    .svc input:checked::after {
+    .toggle input:hover { border-color: var(--mark-hover); }
+    .toggle input:checked { border-color: var(--mark); background: var(--mark); }
+    .toggle input:checked:hover { border-color: var(--mark-hover); background: var(--mark-hover); }
+    .toggle input:checked::after {
       content: ""; width: 3px; height: 7px; margin-top: -2px;
       border: solid var(--mark-ink); border-width: 0 2px 2px 0; transform: rotate(45deg);
     }
-    .svc input:focus-visible { outline: 2px solid var(--mark-hover); outline-offset: 2px; }
+    .toggle input:focus-visible { outline: 2px solid var(--mark-hover); outline-offset: 2px; }
     .colors { display: flex; gap: 11px; padding: 6px 18px 8px; }
     .colors input {
       appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 18px; height: 18px; margin: 0; padding: 0;
@@ -173,6 +199,10 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
   const GRIP = 'M9 5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 10.5a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3zM9 16a1.5 1.5 0 110 3 1.5 1.5 0 010-3zm6 0a1.5 1.5 0 110 3 1.5 1.5 0 010-3z';
 
   const CROSS = 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
+
+  const PLUS = 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z';
+
+  const PENCIL = 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75z';
 
   const DROPPER = 'M20.71 5.63l-2.34-2.34a1 1 0 00-1.41 0l-3.12 3.12-1.93-1.91-1.41 1.41 1.42 1.42L3 16.25V21h4.75l8.92-8.92 1.42 1.42 1.41-1.41-1.92-1.92 3.12-3.12a1 1 0 00.01-1.42zM6.92 19L5 17.08l8.06-8.06 1.92 1.92z';
 
@@ -247,12 +277,84 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     for (const type of ['change', 'focusout']) settings.addEventListener(type, () => (choosing = false));
   }
 
+  // The first letter of a name.
+  function letter(name) {
+    const node = el('span', 'letter', (name.match(/[\p{L}\p{N}]/u)?.[0] ?? [...name][0] ?? '').toUpperCase());
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  const renderLinks = () => {
+    for (const item of rows.values()) item.renderLinks();
+  };
+
+  // After a change to the services, here or on another page.
+  function showServices() {
+    if (host && els.panel.classList.contains('configuring')) renderSettings();
+    renderLinks();
+  }
+
+  // Which of the user's own links has its fields open, by its id.
+  let edited = null;
+  function edit(id) {
+    edited = id;
+    renderSettings();
+    els.settings.querySelector('.fields input')?.focus();
+  }
+
+  // The name and the address of a link that the user added. They count as they are typed.
+  function linkFields(svc, onInput) {
+    const fields = el('div', 'fields');
+    const hint = el('p');
+    const check = () => {
+      const wrong = !!svc.url.trim() && !isLink(svc.url);
+      address.setAttribute('aria-invalid', String(wrong));
+      hint.textContent = wrong
+        ? 'Start with https:// or the scheme of an app. Only {query}, {artist} and {title} can be filled in.'
+        : '{query} becomes the artist and title. {artist} and {title} work too. With none, the song is copied.';
+    };
+    const field = (key, label, placeholder) => {
+      const input = el('input');
+      Object.assign(input, { type: 'text', value: svc[key], placeholder, autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
+      input.setAttribute('autocorrect', 'off');
+      input.setAttribute('aria-label', label);
+      input.addEventListener('input', () => {
+        svc[key] = input.value;
+        savePrefs();
+        onInput();
+        // An address that is not finished yet is no mistake.
+        if (isLink(svc.url)) check();
+      });
+      input.addEventListener('change', check);
+      // The sites have shortcuts on many keys, and cannot see that a field is being typed in.
+      for (const type of ['keydown', 'keypress', 'keyup']) input.addEventListener(type, (e) => e.stopPropagation());
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        if (isLink(svc.url)) edit(null);
+        else address.focus();
+      });
+      return input;
+    };
+    const name = field('name', 'Name', 'Name');
+    const address = field('url', 'Link', 'https://…?q={query}');
+    fields.append(name, address, hint);
+    check();
+    return fields;
+  }
+
   function renderSettings() {
     const list = prefs.services;
     const changed = () => {
       savePrefs();
-      renderSettings();
-      for (const item of rows.values()) item.renderLinks();
+      showServices();
+    };
+    const tool = (name, shape, onClick) => {
+      const button = el('button');
+      button.title = name;
+      button.setAttribute('aria-label', name);
+      button.append(icon(shape));
+      button.addEventListener('click', onClick);
+      return button;
     };
     // The services sit in their own container so dragging stays among them.
     const services = el('div', 'svcs');
@@ -268,7 +370,12 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
           svc.on = box.checked;
           changed();
         });
-        toggle.append(box, icon(ICONS[svc.id]), el('span', 'name', svc.id));
+        const own = svc.url !== undefined;
+        const label = () => {
+          const name = serviceName(svc);
+          return [own ? letter(name) : icon(ICONS[svc.id]), el('span', 'name', name || 'New link')];
+        };
+        toggle.append(box, ...label());
         const grip = el('span', 'grip');
         grip.append(icon(GRIP));
         makeDraggable(row, toggle, grip, () => {
@@ -276,10 +383,35 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
           list.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
           changed();
         });
-        row.append(toggle, grip);
+        row.append(toggle);
+        if (own) {
+          const open = svc.id === edited;
+          const pencil = tool('Edit', PENCIL, () => edit(open ? null : svc.id));
+          pencil.setAttribute('aria-expanded', String(open));
+          const remove = tool('Delete', CROSS, () => {
+            list.splice(list.indexOf(svc), 1);
+            changed();
+          });
+          row.append(pencil, remove);
+        }
+        row.append(grip);
+        if (own && svc.id === edited) {
+          row.append(linkFields(svc, () => {
+            toggle.replaceChildren(box, ...label());
+            renderLinks();
+          }));
+        }
         return row;
       })
     );
+    const add = el('button', 'add');
+    add.append(icon(PLUS), 'Add a link');
+    add.addEventListener('click', () => {
+      const link = newLink();
+      list.push(link);
+      savePrefs();
+      edit(link.id);
+    });
     const option = (name, key, after) => {
       const row = el('div', 'svc');
       const toggle = el('label', 'toggle');
@@ -302,6 +434,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
       line,
       el('h4', null, 'Services · drag to reorder'),
       services,
+      add,
       el('h4', null, 'Copy tracklist'),
       option('Skip uncertain (dimmed) tracks', 'skipUncertain')
     );
@@ -320,7 +453,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     });
     row.addEventListener('pointerdown', (down) => {
       dragged = false;
-      if (down.button !== 0 || down.target.matches('input')) return;
+      if (down.button !== 0 || down.target.closest('input, button, .fields')) return;
       const view = row.ownerDocument.defaultView;
       // The hand stays closed wherever the pointer goes: between two swaps it is
       // over a neighbour, and it may leave the list or the panel altogether.
@@ -401,7 +534,7 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     gear.addEventListener('click', () => {
       const on = panel.classList.toggle('configuring');
       gear.classList.toggle('on', on);
-      if (on) renderSettings();
+      if (on) edit(null);
     });
     els = { panel, header, bar, dot, status, fill, news, body, actions, settings };
     renderUpdate();
@@ -555,13 +688,15 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     };
     const renderLinks = () => {
       links.replaceChildren(
-        ...serviceLinks(e.match).map(([label, href, title]) => {
+        ...serviceLinks(e.match).map(([label, href, title, own]) => {
           if (label === 'Copy song') return copyButton(href, title);
           const a = el('a');
-          a.append(icon(ICONS[label]));
+          a.append(own ? letter(own.name) : icon(ICONS[label]));
           a.setAttribute('aria-label', title);
           a.href = href;
-          a.target = '_blank';
+          // An app opens without a tab. A frame may not open one, but the page around it may.
+          a.target = own && !own.web ? '_top' : '_blank';
+          if (own?.copy) a.addEventListener('click', () => copyText(own.copy, a).catch(() => {}));
           a.rel = 'noopener noreferrer';
           a.title = title;
           return a;
@@ -652,5 +787,5 @@ globalThis.tracklisterPanel = ({ site, el, icon, prefs, savePrefs, ICONS, CHECK,
     els.body.scrollTo({ top: Math.max(0, top - els.body.clientHeight / 3), behavior });
   }
 
-  return { settle, coverFirst, mount, unmount, setStatus, setActions, showMessage, showUpdate, showEntries, highlight };
+  return { settle, coverFirst, mount, unmount, setStatus, setActions, showMessage, showUpdate, showServices, showEntries, highlight };
 };

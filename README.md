@@ -14,7 +14,7 @@ Finds out what was played in a DJ set. Open a set on [SoundCloud](https://soundc
 - **Made for mixes** – DJs rarely play a song at its original speed, so slices that Shazam does not know are tried again at other tempos. Songs that remain uncertain are dimmed
 - **Jump to a song** – click one to play the set from there. The song that plays is marked in the list
 - **BPM of every song, and of the set** – a line over the waveform shows where the DJ gets faster or slower. Point at it to see the BPM
-- **Take a song elsewhere** – point at one for links to Apple Music, Shazam, Spotify, YouTube, Bandcamp, Beatport, SoundCloud and Tidal, and more in the settings, or to copy its name
+- **Take a song elsewhere** – point at one for links to Apple Music, Shazam, Spotify, YouTube, Bandcamp, Beatport, SoundCloud and Tidal, more services and [links of your own](#links-of-your-own) in the settings, or to copy its name
 - **Copy the tracklist** – as text with timestamps, one line per song, ready for a comment or a description
 - **Live streams** – on YouTube, songs are listed as they play
 - **Saved lists** – a set that was scanned before shows its list at once
@@ -40,10 +40,24 @@ The list is over the cover, as on SoundCloud. Point at it to open it, or click i
 The gear in the list opens them:
 
 - **BPM line** – turn it off, or pick another color for the site you are on
-- **Services** – choose which ones a song has links to, and drag them into your order
+- **Services** – choose which ones a song has links to, drag them into your order, and add links of your own
 - **Copy tracklist** – leave out the uncertain songs
 
 <br clear="right">
+
+#### Links of your own
+
+A song can have a link to any website or app that can be searched through an address. Click **Add a link** below the services, and enter a name and the address, with a placeholder where the song goes:
+
+| Placeholder | Becomes |
+| --- | --- |
+| `{query}` | The artist and the title |
+| `{artist}` | The artist |
+| `{title}` | The title |
+
+For example, `https://hardwax.com/?find={query}` searches Hard Wax, and `spotify:search:{query}` searches in the Spotify app instead of on its website. Without a placeholder, as in `myapp://open`, a click copies the artist and title too, ready to paste into the app's search.
+
+On a song, the link shows as the first letter of its name.
 
 ### The Mac app
 

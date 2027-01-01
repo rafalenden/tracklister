@@ -10,13 +10,19 @@ export function run(source, globals) {
   new Function(...Object.keys(globals), source)(...Object.values(globals));
 }
 
-// An in-memory browser.storage.local.
+// An in-memory browser.storage.local, which tells every page that uses it of what is saved.
 export function fakeStorage(initial = {}) {
   const data = structuredClone(initial);
+  const listeners = [];
   return {
     data,
+    onChanged: { addListener: (fn) => listeners.push(fn) },
     get: async (keys) => structuredClone(Object.fromEntries([keys].flat().filter((key) => key in data).map((key) => [key, data[key]]))),
-    set: async (items) => void Object.assign(data, structuredClone(items)),
+    set: async (items) => {
+      Object.assign(data, structuredClone(items));
+      const changes = Object.fromEntries(Object.entries(items).map(([key, newValue]) => [key, { newValue }]));
+      for (const fn of listeners) fn(structuredClone(changes), 'local');
+    },
     remove: async (key) => void delete data[key],
   };
 }
@@ -33,8 +39,8 @@ const EXPORTS = {
   'youtube.js': ['isSet', 'timedSongs', 'loadVideo', 'openAudio', 'topOfSidebar', 'hiddenPlayer', 'waveform'],
   'mixcloud.js': ['pathOf', 'hasShow', 'pageCover', 'placeOnPage', 'waveform', 'accent'],
   'tracklist.js': ['planSamples', 'buildTracklist', 'songsHeard', 'tempoCourse', 'listedSongs', 'isListedAs', 'namesFor'],
-  'settings.js': ['prefs', 'loadPrefs', 'savePrefs', 'SERVICE_IDS'],
-  'links.js': ['songLink', 'serviceLinks', 'toText'],
+  'settings.js': ['prefs', 'loadPrefs', 'savePrefs', 'newLink', 'SERVICE_IDS'],
+  'links.js': ['songLink', 'serviceLinks', 'serviceName', 'isLink', 'toText'],
   'covers.js': ['findCover'],
   'scan.js': ['scan'],
   'live.js': ['listen'],
@@ -55,7 +61,7 @@ function insertBefore(source, end, line) {
 export async function loadContent({ storage = fakeStorage(), sendMessage, ...overrides } = {}) {
   const api = {};
   const globals = {
-    globalThis: { browser: { storage: { local: storage }, runtime: { sendMessage } } },
+    globalThis: { browser: { storage: { local: storage, onChanged: storage.onChanged }, runtime: { sendMessage } } },
     document: { cookie: '', querySelector: () => null, querySelectorAll: () => [] },
     location: new URL('https://soundcloud.com/'),
     window: {},

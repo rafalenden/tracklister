@@ -18,14 +18,58 @@ globalThis.tracklisterLinks = ({ prefs, fmtTime }) => {
     return `https://song.link/${encodeURIComponent(apple)}`;
   }
 
+  // The artist and the title, as one would type them into a search.
+  const searchText = ({ artist, title }) => `${artist ?? ''} ${title ?? ''}`.trim();
+
+  const PLACEHOLDER = /\{(\w+)\}/g;
+  // These would run or show something of their own instead of leading somewhere.
+  const BLOCKED = new Set(['javascript:', 'vbscript:', 'data:', 'blob:', 'about:', 'file:']);
+
+  // An address that the user made, with the song in place of {artist}, {title}, or {query} for
+  // both. Null for one that asks for anything else, or that leads to no website and no app.
+  function fillLink(address, match) {
+    const values = { artist: match.artist ?? '', title: match.title ?? '', query: searchText(match) };
+    const link = address.trim().replace(PLACEHOLDER, (all, name) => (Object.hasOwn(values, name) ? encodeURIComponent(values[name]) : all));
+    if (link.search(PLACEHOLDER) >= 0) return null;
+    try {
+      return BLOCKED.has(new URL(link).protocol) ? null : link;
+    } catch {
+      return null;
+    }
+  }
+  const EXAMPLE = { artist: 'Artist', title: 'Title' };
+  const isLink = (address) => fillLink(address, EXAMPLE) !== null;
+  const isWeb = (link) => /^https?:/i.test(link);
+
+  // What a service is called. A link of the user's own without a name goes by its website or
+  // the app that it opens, and has no name before it leads anywhere.
+  function serviceName({ id, name, url }) {
+    if (url === undefined) return id;
+    const link = name.trim() ? null : fillLink(url, EXAMPLE);
+    if (!link) return name.trim();
+    const { hostname, protocol } = new URL(link);
+    return isWeb(link) ? hostname.replace(/^www\./, '') : protocol.slice(0, -1);
+  }
+
+  // One that the user added, as below. Some apps can be opened by a link but not told what to
+  // search for: without a place for the song in it, the song is copied, to be pasted there.
+  function ownLink(service, match) {
+    const link = fillLink(service.url, match);
+    if (!link) return null;
+    const name = serviceName(service);
+    const copy = service.url.search(PLACEHOLDER) < 0 ? searchText(match) : null;
+    return [service.id, link, copy ? `Open ${name} and copy artist and title` : `Search on ${name}`, { name, copy, web: isWeb(link) }];
+  }
+
   // Links for one matched song, in the user's order and without the services
   // they switched off. Apple Music and Shazam are exact (they come from the
   // match); the others open that service's search for the song, and Songlink
   // has the exact page on many services. "Copy song"
-  // has the text to copy in place of an address.
+  // has the text to copy in place of an address. The user's own come with what
+  // else there is to know about them.
   function serviceLinks(match) {
     const https = (u) => (/^https:\/\//.test(u ?? '') ? u : null);
-    const q = encodeURIComponent(`${match.artist ?? ''} ${match.title ?? ''}`.trim());
+    const q = encodeURIComponent(searchText(match));
     const apple = https(match.appleMusicURL);
     const shazam = https(match.webURL);
     const original = https(match.soundcloudURL);
@@ -45,9 +89,12 @@ globalThis.tracklisterLinks = ({ prefs, fmtTime }) => {
     };
     const titles = { Songlink: 'More services on Songlink', 'Copy song': 'Copy artist and title' };
     const exact = new Set(['Apple Music', 'Shazam', ...(original ? ['SoundCloud'] : [])]);
-    return prefs.services
-      .filter((x) => x.on && urls[x.id])
-      .map(({ id }) => [id, urls[id], titles[id] ?? (exact.has(id) ? id : `Search on ${id}`)]);
+    const linkTo = (service) => {
+      if (service.url !== undefined) return q && ownLink(service, match);
+      const { id } = service;
+      return urls[id] && [id, urls[id], titles[id] ?? (exact.has(id) ? id : `Search on ${id}`)];
+    };
+    return prefs.services.filter((x) => x.on).map(linkTo).filter(Boolean);
   }
 
   const copyText = (text, from) => (from.ownerDocument.defaultView ?? window).navigator.clipboard.writeText(text);
@@ -69,5 +116,5 @@ globalThis.tracklisterLinks = ({ prefs, fmtTime }) => {
     },
   });
 
-  return { serviceLinks, copyText, copyAction };
+  return { serviceLinks, serviceName, isLink, copyText, copyAction };
 };

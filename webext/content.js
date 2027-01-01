@@ -82,8 +82,8 @@
   };
 
   const { ICONS, CHECK, NOTE } = globalThis.tracklisterIcons;
-  const { prefs, loadPrefs, store, savePrefs } = globalThis.tracklisterSettings({ ext, ICONS });
-  const { serviceLinks, copyText, copyAction } = globalThis.tracklisterLinks({ prefs, fmtTime });
+  const { prefs, loadPrefs, store, savePrefs, newLink, followServices } = globalThis.tracklisterSettings({ ext, ICONS });
+  const { serviceLinks, serviceName, isLink, copyText, copyAction } = globalThis.tracklisterLinks({ prefs, fmtTime });
   const rules = globalThis.tracklisterRules(CFG);
   const { wordsOf, hasWord, isListedAs } = rules;
   const { coverFinder } = globalThis.tracklisterCovers({ rules });
@@ -126,7 +126,10 @@
     CFG, sleep, el, icon, NOTE, prefs, savePrefs, wordsOf, hasWord, isListedAs, saved,
   });
 
-  const ui = globalThis.tracklisterPanel({ site, el, icon, prefs, savePrefs, ICONS, CHECK, NOTE, copyText, serviceLinks, fmtTime });
+  const ui = globalThis.tracklisterPanel({
+    site, el, icon, prefs, savePrefs, newLink, ICONS, CHECK, NOTE, copyText, serviceLinks, serviceName, isLink, fmtTime,
+  });
+  followServices(ui.showServices);
 
   // ------------------------------------------------------------------ seek
 

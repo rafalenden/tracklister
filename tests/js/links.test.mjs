@@ -55,6 +55,74 @@ describe('service links', () => {
   });
 });
 
+describe('links that the user added', () => {
+  // What a song has for one of them, or undefined.
+  const linkFor = async (url, { name = '', song = match } = {}) => {
+    const { prefs, serviceLinks } = await loadContent();
+    prefs.services = [{ id: 'own-1', on: true, name, url }];
+    return serviceLinks(song)[0];
+  };
+
+  test('have the song in place of {query}, {artist} and {title}', async () => {
+    const [id, href, title, own] = await linkFor('https://www.example.com/?q={query}', { name: ' Example ' });
+    assert.deepEqual([id, href, title], ['own-1', 'https://www.example.com/?q=AC%2FDC%20Who%20%26%20What%3F', 'Search on Example']);
+    assert.deepEqual(own, { name: 'Example', copy: null, web: true });
+    assert.equal((await linkFor('https://example.com/{artist}/{title}'))[1], 'https://example.com/AC%2FDC/Who%20%26%20What%3F');
+  });
+  test('can open an app', async () => {
+    const [, href, title, own] = await linkFor('spotify:search:{query}');
+    assert.deepEqual([href, title, own.web], ['spotify:search:AC%2FDC%20Who%20%26%20What%3F', 'Search on spotify', false]);
+  });
+  test('copy the song where there is no place for it in the address', async () => {
+    const [, href, title, own] = await linkFor('myapp://open', { name: 'My app' });
+    assert.deepEqual([href, title, own.copy], ['myapp://open', 'Open My app and copy artist and title', 'AC/DC Who & What?']);
+  });
+  test('go by their website or app without a name', async () => {
+    const { serviceName } = await loadContent();
+    const nameOf = (url, name = '') => serviceName({ id: 'own-1', name, url });
+    assert.equal(nameOf('https://www.example.com/?q={query}'), 'example.com');
+    assert.equal(nameOf('myapp:search:{query}'), 'myapp');
+    assert.equal(nameOf('https://example.com', 'Mine'), 'Mine');
+    assert.equal(nameOf('exam'), '');
+  });
+  test('are left out while they lead nowhere, ask for something else or would run a script', async () => {
+    const { isLink } = await loadContent();
+    for (const url of [
+      '', 'example.com/{query}', 'https://', 'https://example.com/?q={qeury}', 'https://example.com/{toString}',
+      'javascript:alert("{query}")', ' JavaScript:alert(1)', 'java\nscript:alert(1)', 'data:text/html,{query}', 'file:///etc/hosts',
+    ]) {
+      assert.equal(await linkFor(url), undefined, url);
+      assert.equal(isLink(url), false, url);
+    }
+    // Nor can a song make a script out of an address.
+    assert.equal(await linkFor('{artist}:{title}', { song: { artist: 'javascript', title: 'alert(1)' } }), undefined);
+    assert.equal(await linkFor('https://example.com/?q={query}', { song: {} }), undefined);
+  });
+  test('stay in their place among the services, with their switch', async () => {
+    const own = { id: 'own-1', on: true, name: 'Mine', url: 'https://example.com/{query}' };
+    const off = { ...own, id: 'own-2', on: false };
+    const broken = [{ id: 'own-3', on: true }, { id: 'own-4', on: true, name: 'No address' }, null];
+    const storage = fakeStorage({ prefs: { services: [{ id: 'Tidal', on: true }, own, off, ...broken, { id: 'Spotify', on: true }] } });
+    const { prefs, serviceLinks, SERVICE_IDS } = await loadContent({ storage });
+    assert.deepEqual(prefs.services.slice(0, 4), [{ id: 'Tidal', on: true }, own, off, { id: 'Spotify', on: true }]);
+    assert.equal(prefs.services.length, SERVICE_IDS.length + 2);
+    assert.deepEqual(serviceLinks(match).slice(0, 3).map(([id]) => id), ['Tidal', 'own-1', 'Spotify']);
+  });
+  test('are there on the other open pages too, which do not put back the old services', async () => {
+    const storage = fakeStorage();
+    const [one, other] = [await loadContent({ storage }), await loadContent({ storage })];
+    const link = Object.assign(one.newLink(), { name: 'Mine', url: 'https://example.com/{query}' });
+    one.prefs.services.push(link);
+    const kept = one.prefs.services;
+    await one.savePrefs();
+    assert.equal(one.prefs.services, kept, 'the page that saved goes on with what it has');
+    assert.deepEqual(other.prefs.services.at(-1), link);
+    other.prefs.flipped = true;
+    await other.savePrefs();
+    assert.deepEqual((await loadContent({ storage })).prefs.services.at(-1), link);
+  });
+});
+
 describe('preferences', () => {
   test('saved order and switches are applied; unknown services go, new ones are added', async () => {
     const storage = fakeStorage({
